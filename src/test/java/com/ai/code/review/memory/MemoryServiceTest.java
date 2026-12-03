@@ -1,8 +1,8 @@
 package com.ai.code.review.memory;
 
-import com.ai.code.review.model.ChangeType;
-import com.ai.code.review.model.ChangedFile;
-import com.ai.code.review.model.CodeContext;
+import com.ai.code.review.contract.ChangeType;
+import com.ai.code.review.contract.ChangedFile;
+import com.ai.code.review.contract.CodeContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -226,7 +226,7 @@ class MemoryServiceTest {
                 "pr1",
                 List.of(new ChangedFile("Test.java", ChangeType.MODIFIED, 10, 5,
                         "diff content")),
-                null, null, null);
+                null, null, null, null, null, false, List.of());
 
         List<String> hints = memoryService.getMemoryHints(context);
 

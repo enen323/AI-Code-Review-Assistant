@@ -1,10 +1,8 @@
-package com.ai.code.review.trigger;
-
-import com.ai.code.review.model.ReviewTask;
+package com.ai.code.review.contract;
 
 /**
- * Spring application event wrapping a ReviewTask.
- * Published when a valid webhook request is received.
+ * Plain immutable wrapper for a {@link ReviewTask}.
+ * Published when a valid provider webhook request is received.
  */
 public class ReviewTaskEvent {
 

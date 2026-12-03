@@ -1,17 +1,17 @@
 package com.ai.code.review.orchestration;
 
-import com.ai.code.review.agent.ReviewAgent;
+import com.ai.code.review.contract.ReviewAgent;
 import com.ai.code.review.aggregation.ResultAggregator;
 import com.ai.code.review.context.ContextBuilder;
 import com.ai.code.review.memory.FalsePositiveFilter;
-import com.ai.code.review.model.AggregatedReport;
-import com.ai.code.review.model.CodeContext;
-import com.ai.code.review.model.ReviewResult;
-import com.ai.code.review.model.ReviewTask;
+import com.ai.code.review.contract.AggregatedReport;
+import com.ai.code.review.contract.CodeContext;
+import com.ai.code.review.contract.ReviewResult;
+import com.ai.code.review.contract.ReviewTask;
 import com.ai.code.review.report.PRCommentPublisher;
 import com.ai.code.review.report.ReportGenerator;
-import com.ai.code.review.model.TriggerEvent;
-import com.ai.code.review.trigger.ReviewTaskEvent;
+import com.ai.code.review.contract.TriggerEvent;
+import com.ai.code.review.contract.ReviewTaskEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -68,7 +68,7 @@ public class ReviewTaskEventListener {
         }
 
         log.info("Processing ReviewTaskEvent for {} (repo: {}, trigger: {})",
-                task.prId(), task.repoName(), task.triggerEvent());        try {
+                task.prId(), task.repositoryPath(), task.triggerEvent());        try {
             CodeContext context = contextBuilder.build(task);
 
             List<ReviewResult> results = orchestrator.orchestrate(context, agents);
@@ -97,18 +97,19 @@ public class ReviewTaskEventListener {
 
             log.info("Generated report for {}:\n{}", task.prId(), markdownReport);
 
-            if (task.triggerEvent() == TriggerEvent.PUSH) {
+            if (task.mergeRequestId() == 0) {
+                // Push events carry no MR id; save the report locally.
                 savePushReport(task, markdownReport);
             } else if (gitHubToken != null && !gitHubToken.isBlank()) {
                 prCommentPublisher.publishReview(
-                        task.repoName(),
-                        task.prNumber(),
+                        task.repositoryPath(),
+                        task.mergeRequestId(),
                         aggregatedReport,
                         gitHubToken
                 );
             } else {
                 log.info("GitHub token not configured; report will not be posted to PR {}/{}",
-                        task.repoName(), task.prNumber());
+                        task.repositoryPath(), task.mergeRequestId());
             }
 
         } catch (Exception e) {
@@ -122,7 +123,7 @@ public class ReviewTaskEventListener {
     private void savePushReport(ReviewTask task, String markdownReport) {
         try {
             String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-            String safeName = task.repoName().replace("/", "_");
+            String safeName = task.repositoryPath().replace("/", "_");
             String filename = "review-" + safeName + "-" + timestamp + ".md";
             Path reportsDir = Paths.get("reports");
             Files.createDirectories(reportsDir);

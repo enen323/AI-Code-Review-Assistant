@@ -1,6 +1,6 @@
 package com.ai.code.review.context;
 
-import com.ai.code.review.model.DiffBlock;
+import com.ai.code.review.contract.DiffBlock;
 
 import java.util.ArrayList;
 import java.util.List;

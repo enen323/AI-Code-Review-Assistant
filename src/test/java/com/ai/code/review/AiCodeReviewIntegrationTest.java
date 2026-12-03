@@ -1,12 +1,12 @@
 package com.ai.code.review;
 
-import com.ai.code.review.agent.ReviewAgent;
+import com.ai.code.review.contract.ReviewAgent;
 import com.ai.code.review.aggregation.ResultAggregator;
 import com.ai.code.review.context.ContextBuilder;
 import com.ai.code.review.context.GitHubClient;
 import com.ai.code.review.trigger.GitHubWebhookPayload;
 import com.ai.code.review.memory.MemoryService;
-import com.ai.code.review.model.*;
+import com.ai.code.review.contract.*;
 import com.ai.code.review.orchestration.OrchestratorAgent;
 import com.ai.code.review.report.PRCommentPublisher;
 import com.ai.code.review.report.ReportGenerator;
@@ -130,8 +130,8 @@ class AiCodeReviewIntegrationTest {
                 "severity": "MAJOR",
                 "category": "sql-injection",
                 "filePath": "src/main/java/com/example/App.java",
-                "lineStart": 8,
-                "lineEnd": 8,
+                "newLineStart": 8,
+                "newLineEnd": 8,
                 "title": "SQL Injection Risk",
                 "description": "User input is directly concatenated into SQL query string, creating a SQL injection vulnerability.",
                 "suggestion": "Use parameterized queries with PreparedStatement and avoid string concatenation."
@@ -275,7 +275,8 @@ class AiCodeReviewIntegrationTest {
         when(gitHubClient.fetchDiff(anyString())).thenReturn(SAMPLE_DIFF);
 
         ReviewTask task = new ReviewTask(
-                "owner/repo#42",
+                "github",
+                null,
                 "owner/repo",
                 42,
                 "Test PR",
@@ -283,8 +284,9 @@ class AiCodeReviewIntegrationTest {
                 "feature-branch",
                 "main",
                 "abc123def456",
-                "https://api.github.com/repos/owner/repo/pulls/42",
-                TriggerEvent.PR_OPENED
+                null,
+                TriggerEvent.GITLAB_MR_OPEN,
+                "https://api.github.com/repos/owner/repo/pulls/42"
         );
 
         // Act 1: Build CodeContext (ContextBuilder + GitDiffParser)
@@ -303,9 +305,9 @@ class AiCodeReviewIntegrationTest {
         assertEquals(ChangeType.ADDED, changedFile.changeType());
         assertTrue(changedFile.additions() > 0, "Should have additions");
 
-        // Dependency graph should contain import information
-        assertTrue(context.dependencyGraph().contains("import"),
-                "Dependency graph should include import data");
+        // Dependency graph is not yet populated (Task 5 adds the structured graph).
+        assertNull(context.dependencyGraph(),
+                "Dependency graph should remain unpopulated until Task 5");
 
         // Act 2: Orchestrate agents (OrchestratorAgent + all ReviewAgents)
         List<ReviewResult> results = orchestrator.orchestrate(context, agents);
@@ -358,7 +360,8 @@ class AiCodeReviewIntegrationTest {
         when(gitHubClient.fetchDiff(anyString())).thenReturn("");
 
         ReviewTask task = new ReviewTask(
-                "owner/repo#99",
+                "github",
+                null,
                 "owner/repo",
                 99,
                 "Empty PR",
@@ -366,8 +369,9 @@ class AiCodeReviewIntegrationTest {
                 "feature",
                 "main",
                 "sha",
-                "https://api.github.com/repos/owner/repo/pulls/99",
-                TriggerEvent.PR_OPENED
+                null,
+                TriggerEvent.GITLAB_MR_OPEN,
+                "https://api.github.com/repos/owner/repo/pulls/99"
         );
 
         // Build context with empty diff

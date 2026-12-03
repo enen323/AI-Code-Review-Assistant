@@ -1,4 +1,4 @@
-package com.ai.code.review.model;
+package com.ai.code.review.contract;
 
 public enum ChangeType {
     ADDED,

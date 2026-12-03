@@ -1,12 +1,13 @@
 package com.ai.code.review.agent.architecture;
 
-import com.ai.code.review.model.*;
+import com.ai.code.review.contract.*;
 import com.ai.code.review.tool.ArchUnitTool;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -83,8 +84,8 @@ class ArchitectureAgentTest {
                         "severity": "CRITICAL",
                         "category": "layer-violation",
                         "filePath": "src/main/java/com/example/controller/UserController.java",
-                        "lineStart": 25,
-                        "lineEnd": 25,
+                        "newLineStart": 25,
+                        "newLineEnd": 25,
                         "title": "Layer Violation",
                         "description": "Controller directly calls repository layer.",
                         "suggestion": "Introduce a Service layer between Controller and Repository."
@@ -158,8 +159,8 @@ class ArchitectureAgentTest {
                         "severity": "INFO",
                         "category": "architecture-review",
                         "filePath": "",
-                        "lineStart": 0,
-                        "lineEnd": 0,
+                        "newLineStart": 0,
+                        "newLineEnd": 0,
                         "title": "No issues",
                         "description": "No architecture issues found.",
                         "suggestion": ""
@@ -197,8 +198,8 @@ class ArchitectureAgentTest {
                         "severity": "INFO",
                         "category": "architecture-review",
                         "filePath": "",
-                        "lineStart": 0,
-                        "lineEnd": 0,
+                        "newLineStart": 0,
+                        "newLineEnd": 0,
                         "title": "No issues",
                         "description": "No architecture issues found.",
                         "suggestion": ""
@@ -247,7 +248,7 @@ class ArchitectureAgentTest {
         when(callSpec.content()).thenReturn(createEmptyReviewJson());
 
         ArchitectureAgent agent = new ArchitectureAgent(chatClient, null);
-        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), "", "");
+        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), null, null, null, null, false, List.of());
         List<ReviewResult> results = agent.review(emptyContext);
 
         assertNotNull(results);
@@ -275,8 +276,12 @@ class ArchitectureAgentTest {
                 prId,
                 List.of(changedFile),
                 List.of(diffBlock),
-                "com.example.controller -> com.example.repository\ncom.example.service -> com.example.repository\n",
-                "Previous review identified similar layer violation patterns.");
+                null,
+                null,
+                new DependencyGraph(Set.of("a", "b"), Set.of()),
+                null,
+                false,
+                List.of());
     }
 
     /**
@@ -289,8 +294,8 @@ class ArchitectureAgentTest {
                         "severity": "INFO",
                         "category": "architecture-review",
                         "filePath": "",
-                        "lineStart": 0,
-                        "lineEnd": 0,
+                        "newLineStart": 0,
+                        "newLineEnd": 0,
                         "title": "No architecture issues found",
                         "description": "No issues detected.",
                         "suggestion": ""

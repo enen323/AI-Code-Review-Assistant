@@ -1,6 +1,6 @@
 package com.ai.code.review.agent.codestyle;
 
-import com.ai.code.review.model.*;
+import com.ai.code.review.contract.*;
 import com.ai.code.review.tool.CheckstyleTool;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -83,8 +83,8 @@ class CodeStyleAgentTest {
                         "severity": "MAJOR",
                         "category": "naming-convention",
                         "filePath": "src/main/java/com/example/MyClass.java",
-                        "lineStart": 15,
-                        "lineEnd": 15,
+                        "newLineStart": 15,
+                        "newLineEnd": 15,
                         "title": "Invalid Naming Convention",
                         "description": "Variable 'my_variable' uses snake_case instead of camelCase.",
                         "suggestion": "Rename 'my_variable' to 'myVariable'."
@@ -157,8 +157,8 @@ class CodeStyleAgentTest {
                         "severity": "INFO",
                         "category": "code-style-review",
                         "filePath": "src/main/java/com/example/MyClass.java",
-                        "lineStart": 1,
-                        "lineEnd": 1,
+                        "newLineStart": 1,
+                        "newLineEnd": 1,
                         "title": "No issues",
                         "description": "No code style issues found.",
                         "suggestion": ""
@@ -197,8 +197,8 @@ class CodeStyleAgentTest {
                         "severity": "INFO",
                         "category": "code-style-review",
                         "filePath": "",
-                        "lineStart": 0,
-                        "lineEnd": 0,
+                        "newLineStart": 0,
+                        "newLineEnd": 0,
                         "title": "No issues",
                         "description": "No code style issues found.",
                         "suggestion": ""
@@ -247,7 +247,7 @@ class CodeStyleAgentTest {
         when(callSpec.content()).thenReturn(createEmptyReviewJson());
 
         CodeStyleAgent agent = new CodeStyleAgent(chatClient, null);
-        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), "", "");
+        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), null, null, null, null, false, List.of());
         List<ReviewResult> results = agent.review(emptyContext);
 
         assertNotNull(results);
@@ -275,8 +275,12 @@ class CodeStyleAgentTest {
                 prId,
                 List.of(changedFile),
                 List.of(diffBlock),
-                "File extensions: .java\n",
-                "");
+                null,
+                null,
+                null,
+                null,
+                false,
+                List.of());
     }
 
     /**
@@ -289,8 +293,8 @@ class CodeStyleAgentTest {
                         "severity": "INFO",
                         "category": "code-style-review",
                         "filePath": "",
-                        "lineStart": 0,
-                        "lineEnd": 0,
+                        "newLineStart": 0,
+                        "newLineEnd": 0,
                         "title": "No code style issues found",
                         "description": "No issues detected.",
                         "suggestion": ""

@@ -1,8 +1,8 @@
 package com.ai.code.review.report;
 
-import com.ai.code.review.config.WebhookConfig;
-import com.ai.code.review.model.AggregatedReport;
-import com.ai.code.review.model.ReviewResult;
+import com.ai.code.review.bootstrap.config.WebhookConfig;
+import com.ai.code.review.contract.AggregatedReport;
+import com.ai.code.review.contract.ReviewResult;
 import org.kohsuke.github.GHCommitPointer;
 import org.kohsuke.github.GHException;
 import org.kohsuke.github.GHPullRequest;

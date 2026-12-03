@@ -1,4 +1,4 @@
-package com.ai.code.review.config;
+package com.ai.code.review.bootstrap.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 

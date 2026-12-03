@@ -1,7 +1,8 @@
 package com.ai.code.review.trigger;
 
-import com.ai.code.review.model.ReviewTask;
-import com.ai.code.review.model.TriggerEvent;
+import com.ai.code.review.contract.ReviewTask;
+import com.ai.code.review.contract.ReviewTaskEvent;
+import com.ai.code.review.contract.TriggerEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -107,9 +108,8 @@ public class WebhookController {
             return null;
         }
         return switch (action) {
-            case "opened" -> TriggerEvent.PR_OPENED;
-            case "synchronize" -> TriggerEvent.PR_SYNCHRONIZED;
-            case "closed" -> TriggerEvent.PR_CLOSED;
+            case "opened" -> TriggerEvent.GITLAB_MR_OPEN;
+            case "synchronize", "closed" -> TriggerEvent.GITLAB_MR_UPDATE;
             default -> null;
         };
     }
@@ -122,10 +122,10 @@ public class WebhookController {
         if (pr == null) {
             throw new IllegalArgumentException("pullRequest is null in webhook payload");
         }
-        String prId = payload.repository().fullName() + "#" + payload.number();
 
         return new ReviewTask(
-            prId,
+            "github",
+            null,
             payload.repository().fullName(),
             payload.number(),
             pr.title() != null ? pr.title() : "",
@@ -133,8 +133,9 @@ public class WebhookController {
             pr.head() != null ? pr.head().ref() : "",
             pr.base() != null ? pr.base().ref() : "",
             pr.head() != null ? pr.head().sha() : "",
-            pr.diffUrl() != null ? pr.diffUrl() : "",
-            triggerEvent
+            null,
+            triggerEvent,
+            pr.diffUrl() != null ? pr.diffUrl() : ""
         );
     }
 
@@ -143,11 +144,11 @@ public class WebhookController {
      */
     private ReviewTask buildPushReviewTask(GitHubPushPayload payload) {
         String sha = payload.after() != null ? payload.after() : "unknown";
-        String prId = payload.repository().fullName() + "#push:" + sha;
         String commitMessage = payload.headCommit() != null ? payload.headCommit().message() : "";
 
         return new ReviewTask(
-            prId,
+            "github",
+            null,
             payload.repository().fullName(),
             0,
             "Push: " + payload.branchName(),
@@ -155,8 +156,9 @@ public class WebhookController {
             payload.branchName(),
             "",
             sha,
-            payload.compareDiffUrl(),
-            TriggerEvent.PUSH
+            null,
+            TriggerEvent.GITLAB_MR_UPDATE,
+            payload.compareDiffUrl()
         );
     }
 }

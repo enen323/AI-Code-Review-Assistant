@@ -1,6 +1,6 @@
 package com.ai.code.review.agent.security;
 
-import com.ai.code.review.model.*;
+import com.ai.code.review.contract.*;
 import com.ai.code.review.tool.SpotBugsTool;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -83,8 +83,8 @@ class SecurityAgentTest {
                         "severity": "CRITICAL",
                         "category": "sql-injection",
                         "filePath": "src/main/java/com/example/UserRepository.java",
-                        "lineStart": 42,
-                        "lineEnd": 45,
+                        "newLineStart": 42,
+                        "newLineEnd": 45,
                         "title": "SQL Injection Vulnerability",
                         "description": "User input is directly concatenated into SQL query string.",
                         "suggestion": "Use parameterized queries with PreparedStatement."
@@ -159,8 +159,8 @@ class SecurityAgentTest {
                         "severity": "MAJOR",
                         "category": "xss",
                         "filePath": "src/main/java/com/example/Controller.java",
-                        "lineStart": 15,
-                        "lineEnd": 18,
+                        "newLineStart": 15,
+                        "newLineEnd": 18,
                         "title": "XSS Vulnerability",
                         "description": "User input rendered without escaping.",
                         "suggestion": "Use proper output encoding."
@@ -200,8 +200,8 @@ class SecurityAgentTest {
                         "severity": "INFO",
                         "category": "info",
                         "filePath": "src/main/java/com/example/Config.java",
-                        "lineStart": 1,
-                        "lineEnd": 1,
+                        "newLineStart": 1,
+                        "newLineEnd": 1,
                         "title": "No issues",
                         "description": "No security issues found.",
                         "suggestion": ""
@@ -250,7 +250,7 @@ class SecurityAgentTest {
         when(callSpec.content()).thenReturn(createEmptyReviewJson());
 
         SecurityAgent agent = new SecurityAgent(chatClient, null);
-        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), "", "");
+        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), null, null, null, null, false, List.of());
         List<ReviewResult> results = agent.review(emptyContext);
 
         assertNotNull(results);
@@ -280,8 +280,12 @@ class SecurityAgentTest {
                 prId,
                 List.of(changedFile),
                 List.of(diffBlock),
-                "File extensions: .java\n",
-                "");
+                null,
+                null,
+                null,
+                null,
+                false,
+                List.of());
     }
 
     /**
@@ -294,8 +298,8 @@ class SecurityAgentTest {
                         "severity": "INFO",
                         "category": "security-review",
                         "filePath": "",
-                        "lineStart": 0,
-                        "lineEnd": 0,
+                        "newLineStart": 0,
+                        "newLineEnd": 0,
                         "title": "No security issues found",
                         "description": "No issues detected.",
                         "suggestion": ""

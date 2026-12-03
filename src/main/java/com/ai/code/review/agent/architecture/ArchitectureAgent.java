@@ -1,7 +1,7 @@
 package com.ai.code.review.agent.architecture;
 
-import com.ai.code.review.agent.ReviewAgent;
-import com.ai.code.review.model.*;
+import com.ai.code.review.contract.ReviewAgent;
+import com.ai.code.review.contract.*;
 import com.ai.code.review.tool.ArchUnitTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -201,15 +201,15 @@ public class ArchitectureAgent implements ReviewAgent {
         }
 
         // Dependency graph is especially important for architecture review
-        if (context.dependencyGraph() != null && !context.dependencyGraph().isBlank()) {
+        if (context.dependencyGraph() != null) {
             sb.append("## Dependency Graph\n");
             sb.append(context.dependencyGraph()).append("\n\n");
         }
 
-        // Related history for context on architecture decisions
-        if (context.relatedHistory() != null && !context.relatedHistory().isBlank()) {
+        // Related files for context on architecture decisions
+        if (context.relatedFiles() != null && !context.relatedFiles().isEmpty()) {
             sb.append("## Related History\n");
-            sb.append(context.relatedHistory()).append("\n");
+            sb.append(context.relatedFiles()).append("\n");
         }
 
         return sb.toString();
@@ -225,9 +225,9 @@ public class ArchitectureAgent implements ReviewAgent {
         }
 
         // Analyze dependency graph content if available
-        if (context.dependencyGraph() != null && !context.dependencyGraph().isBlank()) {
+        if (context.dependencyGraph() != null) {
             try {
-                List<ArchUnitTool.ArchIssue> issues = archUnitTool.analyze(context.dependencyGraph());
+                List<ArchUnitTool.ArchIssue> issues = archUnitTool.analyze(context.dependencyGraph().toString());
 
                 for (ArchUnitTool.ArchIssue issue : issues) {
                     ReviewSeverity severity = mapArchIssueSeverity(issue.type());

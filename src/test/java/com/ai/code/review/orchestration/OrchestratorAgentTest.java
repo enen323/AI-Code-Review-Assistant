@@ -1,9 +1,9 @@
 package com.ai.code.review.orchestration;
 
-import com.ai.code.review.agent.ReviewAgent;
-import com.ai.code.review.model.CodeContext;
-import com.ai.code.review.model.ReviewResult;
-import com.ai.code.review.model.ReviewSeverity;
+import com.ai.code.review.contract.ReviewAgent;
+import com.ai.code.review.contract.CodeContext;
+import com.ai.code.review.contract.ReviewResult;
+import com.ai.code.review.contract.ReviewSeverity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -31,7 +31,7 @@ class OrchestratorAgentTest {
     void testOrchestrateCollectsAllAgentResults() {
         ReviewAgent agent1 = mock(ReviewAgent.class);
         ReviewAgent agent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-1", List.of(), List.of(), "", "");
+        CodeContext context = new CodeContext("pr-1", List.of(), List.of(), null, null, null, null, false, List.of());
 
         ReviewResult result1 = new ReviewResult("agent1", ReviewSeverity.MAJOR, "security",
                 "file1.java", 10, 20, "Issue 1", "Desc 1", "Fix 1");
@@ -59,7 +59,7 @@ class OrchestratorAgentTest {
     void testFailingAgentDoesNotBlockOtherAgents() {
         ReviewAgent agent1 = mock(ReviewAgent.class);
         ReviewAgent agent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-2", List.of(), List.of(), "", "");
+        CodeContext context = new CodeContext("pr-2", List.of(), List.of(), null, null, null, null, false, List.of());
 
         ReviewResult result2 = new ReviewResult("agent2", ReviewSeverity.MINOR, "logic",
                 "file2.java", 1, 5, "Issue 2", "Desc 2", "Fix 2");
@@ -86,7 +86,7 @@ class OrchestratorAgentTest {
     void testAllAgentsFailingReturnsEmptyList() {
         ReviewAgent agent1 = mock(ReviewAgent.class);
         ReviewAgent agent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-3", List.of(), List.of(), "", "");
+        CodeContext context = new CodeContext("pr-3", List.of(), List.of(), null, null, null, null, false, List.of());
 
         when(agent1.getAgentType()).thenReturn("agent1");
         when(agent1.review(context)).thenThrow(new RuntimeException("Agent 1 failed"));
@@ -105,7 +105,7 @@ class OrchestratorAgentTest {
     void testNullResultFromAgentIsSkipped() {
         ReviewAgent agent1 = mock(ReviewAgent.class);
         ReviewAgent agent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-4", List.of(), List.of(), "", "");
+        CodeContext context = new CodeContext("pr-4", List.of(), List.of(), null, null, null, null, false, List.of());
 
         ReviewResult result2 = new ReviewResult("agent2", ReviewSeverity.INFO, "logic",
                 "file2.java", 1, 2, "Issue", "Desc", "Fix");
@@ -138,7 +138,7 @@ class OrchestratorAgentTest {
      */
     @Test
     void testEmptyAgentListReturnsEmptyList() {
-        CodeContext context = new CodeContext("pr-5", List.of(), List.of(), "", "");
+        CodeContext context = new CodeContext("pr-5", List.of(), List.of(), null, null, null, null, false, List.of());
         List<ReviewResult> results = orchestrator.orchestrate(context, List.of());
 
         assertTrue(results.isEmpty());
@@ -149,7 +149,7 @@ class OrchestratorAgentTest {
      */
     @Test
     void testNullAgentListReturnsEmptyList() {
-        CodeContext context = new CodeContext("pr-6", List.of(), List.of(), "", "");
+        CodeContext context = new CodeContext("pr-6", List.of(), List.of(), null, null, null, null, false, List.of());
         List<ReviewResult> results = orchestrator.orchestrate(context, null);
 
         assertTrue(results.isEmpty());
@@ -162,7 +162,7 @@ class OrchestratorAgentTest {
     void testParallelExecution() throws Exception {
         ReviewAgent slowAgent1 = mock(ReviewAgent.class);
         ReviewAgent slowAgent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-7", List.of(), List.of(), "", "");
+        CodeContext context = new CodeContext("pr-7", List.of(), List.of(), null, null, null, null, false, List.of());
 
         ReviewResult result1 = new ReviewResult("agent1", ReviewSeverity.MAJOR, "security",
                 "file1.java", 1, 2, "Issue 1", "Desc 1", "Fix 1");

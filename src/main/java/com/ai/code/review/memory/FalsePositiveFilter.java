@@ -1,7 +1,7 @@
 package com.ai.code.review.memory;
 
-import com.ai.code.review.model.ReviewResult;
-import com.ai.code.review.model.ReviewSeverity;
+import com.ai.code.review.contract.ReviewResult;
+import com.ai.code.review.contract.ReviewSeverity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;

@@ -1,6 +1,6 @@
 package com.ai.code.review.context;
 
-import com.ai.code.review.config.WebhookConfig;
+import com.ai.code.review.bootstrap.config.WebhookConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;

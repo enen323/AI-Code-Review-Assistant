@@ -1,7 +1,7 @@
 package com.ai.code.review.memory;
 
-import com.ai.code.review.model.ReviewResult;
-import com.ai.code.review.model.ReviewSeverity;
+import com.ai.code.review.contract.ReviewResult;
+import com.ai.code.review.contract.ReviewSeverity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

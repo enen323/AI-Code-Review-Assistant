@@ -1,5 +1,6 @@
 package com.ai.code.review.trigger;
 
+import com.ai.code.review.contract.ReviewTaskEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

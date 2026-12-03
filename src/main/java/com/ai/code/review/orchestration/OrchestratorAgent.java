@@ -1,8 +1,8 @@
 package com.ai.code.review.orchestration;
 
-import com.ai.code.review.agent.ReviewAgent;
-import com.ai.code.review.model.CodeContext;
-import com.ai.code.review.model.ReviewResult;
+import com.ai.code.review.contract.ReviewAgent;
+import com.ai.code.review.contract.CodeContext;
+import com.ai.code.review.contract.ReviewResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;

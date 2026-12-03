@@ -1,6 +1,6 @@
 package com.ai.code.review.context;
 
-import com.ai.code.review.model.*;
+import com.ai.code.review.contract.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -59,15 +59,16 @@ public class ContextBuilder {
         // Parse diff into files and blocks
         DiffParserResult parsed = parseDiffContent(task.prId(), diffContent);
 
-        // Build dependency graph from imports
-        String dependencyGraph = buildDependencyGraph(parsed.changedFiles);
-
         return new CodeContext(
                 task.prId(),
                 parsed.changedFiles,
                 parsed.diffBlocks,
-                dependencyGraph,
-                "" // relatedHistory is empty for MVP
+                null,   // contextWindows — populated in Task 5
+                null,   // relatedFiles — populated in Task 5
+                null,   // dependencyGraph — populated in Task 5
+                null,   // sourceWorkspace — populated in Task 5
+                false,  // astSupported
+                List.of()  // diagnostics
         );
     }
 
@@ -80,14 +81,17 @@ public class ContextBuilder {
      */
     public CodeContext buildWithDiff(ReviewTask task, String diffContent) {
         DiffParserResult parsed = parseDiffContent(task.prId(), diffContent);
-        String dependencyGraph = buildDependencyGraph(parsed.changedFiles);
 
         return new CodeContext(
                 task.prId(),
                 parsed.changedFiles,
                 parsed.diffBlocks,
-                dependencyGraph,
-                ""
+                null,
+                null,
+                null,
+                null,
+                false,
+                List.of()
         );
     }
 

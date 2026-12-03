@@ -1,6 +1,6 @@
 package com.ai.code.review.memory;
 
-import com.ai.code.review.model.CodeContext;
+import com.ai.code.review.contract.CodeContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;

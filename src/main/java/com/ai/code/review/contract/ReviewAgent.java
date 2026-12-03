@@ -1,16 +1,12 @@
-package com.ai.code.review.agent;
-
-import com.ai.code.review.model.CodeContext;
-import com.ai.code.review.model.ReviewResult;
+package com.ai.code.review.contract;
 
 import java.util.List;
 
 /**
  * Base interface for all review agents.
  *
- * Each agent type (security, logic, architecture, codestyle)
- * implements this interface to provide specialized code review
- * capabilities.
+ * Task 1 preserves the existing {@code review(CodeContext)} signature;
+ * Task 7 migrates every implementation to {@code review(ReviewInput)}.
  */
 @FunctionalInterface
 public interface ReviewAgent {

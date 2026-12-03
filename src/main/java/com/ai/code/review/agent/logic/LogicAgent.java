@@ -1,7 +1,7 @@
 package com.ai.code.review.agent.logic;
 
-import com.ai.code.review.agent.ReviewAgent;
-import com.ai.code.review.model.*;
+import com.ai.code.review.contract.ReviewAgent;
+import com.ai.code.review.contract.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -188,7 +188,7 @@ public class LogicAgent implements ReviewAgent {
         }
 
         // Dependency context
-        if (context.dependencyGraph() != null && !context.dependencyGraph().isBlank()) {
+        if (context.dependencyGraph() != null) {
             sb.append("## Dependency Context\n");
             sb.append(context.dependencyGraph()).append("\n");
         }

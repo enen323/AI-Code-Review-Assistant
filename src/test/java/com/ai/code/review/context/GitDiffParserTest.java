@@ -1,6 +1,6 @@
 package com.ai.code.review.context;
 
-import com.ai.code.review.model.DiffBlock;
+import com.ai.code.review.contract.DiffBlock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 

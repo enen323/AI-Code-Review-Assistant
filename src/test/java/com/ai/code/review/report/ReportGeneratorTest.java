@@ -1,8 +1,8 @@
 package com.ai.code.review.report;
 
-import com.ai.code.review.model.AggregatedReport;
-import com.ai.code.review.model.ReviewResult;
-import com.ai.code.review.model.ReviewSeverity;
+import com.ai.code.review.contract.AggregatedReport;
+import com.ai.code.review.contract.ReviewResult;
+import com.ai.code.review.contract.ReviewSeverity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 

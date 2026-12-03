@@ -1,6 +1,6 @@
 package com.ai.code.review.agent.logic;
 
-import com.ai.code.review.model.*;
+import com.ai.code.review.contract.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
@@ -79,8 +79,8 @@ class LogicAgentTest {
                         "severity": "MAJOR",
                         "category": "null-pointer",
                         "filePath": "src/main/java/com/example/OrderService.java",
-                        "lineStart": 25,
-                        "lineEnd": 25,
+                        "newLineStart": 25,
+                        "newLineEnd": 25,
                         "title": "Null Pointer Risk",
                         "description": "getUser() may return null but result is dereferenced without null check.",
                         "suggestion": "Add null check before dereferencing user object."
@@ -169,7 +169,7 @@ class LogicAgentTest {
         when(callSpec.content()).thenReturn(createEmptyReviewJson());
 
         LogicAgent agent = new LogicAgent(chatClient);
-        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), "", "");
+        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), null, null, null, null, false, List.of());
         List<ReviewResult> results = agent.review(emptyContext);
 
         assertNotNull(results);
@@ -188,8 +188,8 @@ class LogicAgentTest {
                         "severity": "MINOR",
                         "category": "off-by-one",
                         "filePath": "src/main/java/com/example/OrderService.java",
-                        "lineStart": 12,
-                        "lineEnd": 14,
+                        "newLineStart": 12,
+                        "newLineEnd": 14,
                         "title": "Off-by-One Error",
                         "description": "Loop condition uses <= instead of < causing array index out of bounds.",
                         "suggestion": "Change <= to < in loop condition."
@@ -219,8 +219,8 @@ class LogicAgentTest {
                         "severity": "CRITICAL",
                         "category": "race-condition",
                         "filePath": "src/main/java/com/example/OrderService.java",
-                        "lineStart": 5,
-                        "lineEnd": 10,
+                        "newLineStart": 5,
+                        "newLineEnd": 10,
                         "title": "Race Condition",
                         "description": "Shared counter incremented without synchronization.",
                         "suggestion": "Use AtomicInteger or synchronized block."
@@ -258,8 +258,12 @@ class LogicAgentTest {
                 prId,
                 List.of(changedFile),
                 List.of(diffBlock),
-                "File extensions: .java\nDependencies:\n  OrderService.java imports: com.example.User\n",
-                "");
+                null,
+                null,
+                null,
+                null,
+                false,
+                List.of());
     }
 
     /**
@@ -272,8 +276,8 @@ class LogicAgentTest {
                         "severity": "INFO",
                         "category": "logic-review",
                         "filePath": "",
-                        "lineStart": 0,
-                        "lineEnd": 0,
+                        "newLineStart": 0,
+                        "newLineEnd": 0,
                         "title": "No logic issues found",
                         "description": "No issues detected.",
                         "suggestion": ""
