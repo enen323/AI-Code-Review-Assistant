@@ -250,10 +250,10 @@ class LogicAgentTest {
                 "src/main/java/com/example/OrderService.java",
                 23, 25, 3, 5,
                 "@@ -23,3 +25,5 @@",
-                List.of(" public void processOrder(Order order) {",
-                        "   User user = getUser(order.getUserId());",
-                        "+  user.sendNotification();",
-                        " }"));
+                List.of(new DiffLine(LineType.CONTEXT, 0, 0, " public void processOrder(Order order) {"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "   User user = getUser(order.getUserId());"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "+  user.sendNotification();"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, " }")));
         return new CodeContext(
                 prId,
                 List.of(changedFile),

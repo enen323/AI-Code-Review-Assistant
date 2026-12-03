@@ -202,9 +202,9 @@ class AiCodeReviewIntegrationTest {
         assertEquals(ChangeType.ADDED, changedFile.changeType());
         assertTrue(changedFile.additions() > 0, "Should have additions");
 
-        // Dependency graph is not yet populated (Task 5 adds the structured graph).
-        assertNull(context.dependencyGraph(),
-                "Dependency graph should remain unpopulated until Task 5");
+        // Task 5 populates a structured (possibly empty) dependency graph.
+        assertNotNull(context.dependencyGraph(),
+                "Dependency graph should be populated by Task 5");
 
         // Act 2: Orchestrate agents (OrchestratorAgent + all ReviewAgents)
         List<ReviewResult> results = orchestrator.orchestrate(context, agents);

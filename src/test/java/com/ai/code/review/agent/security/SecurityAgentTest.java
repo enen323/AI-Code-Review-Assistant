@@ -269,13 +269,13 @@ class SecurityAgentTest {
                 "src/main/java/com/example/UserRepository.java",
                 40, 42, 5, 8,
                 "@@ -40,5 +42,8 @@",
-                List.of(" public User findUser(String id) {",
-                        "-    String query = \"SELECT * FROM users WHERE id = '\" + id + \"'\";",
-                        "+    String query = \"SELECT * FROM users WHERE id = ?\";",
-                        "+    PreparedStatement stmt = connection.prepareStatement(query);",
-                        "+    stmt.setString(1, id);",
-                        "     return executeQuery(query);",
-                        " }"));
+                List.of(new DiffLine(LineType.CONTEXT, 0, 0, " public User findUser(String id) {"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "-    String query = \"SELECT * FROM users WHERE id = '\" + id + \"'\";"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "+    String query = \"SELECT * FROM users WHERE id = ?\";"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "+    PreparedStatement stmt = connection.prepareStatement(query);"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "+    stmt.setString(1, id);"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "     return executeQuery(query);"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, " }")));
         return new CodeContext(
                 prId,
                 List.of(changedFile),

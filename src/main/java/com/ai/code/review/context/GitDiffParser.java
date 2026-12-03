@@ -1,6 +1,8 @@
 package com.ai.code.review.context;
 
 import com.ai.code.review.contract.DiffBlock;
+import com.ai.code.review.contract.DiffLine;
+import com.ai.code.review.contract.LineType;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -10,9 +12,13 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
- * Parses unified diff text into structured DiffBlock objects.
+ * Parses unified diff text into structured {@link DiffBlock} objects carrying
+ * {@link DiffLine} entries with old/new line numbers and change type.
  *
- * Handles standard unified diff format produced by git diff.
+ * Context lines carry both old and new line numbers; added lines carry only the
+ * new line number; deleted lines carry only the old line number (the absent side
+ * is {@code 0}). {@code \ No newline at end of file} markers are not real text
+ * and are skipped.
  */
 @Component
 public class GitDiffParser {
@@ -36,50 +42,57 @@ public class GitDiffParser {
         }
 
         String[] lines = unifiedDiff.split("\n", -1);
-        List<String> currentLines = new ArrayList<>();
+        List<DiffLine> currentLines = new ArrayList<>();
         int oldStart = 0;
         int newStart = 0;
         int oldLines = 0;
         int newLines = 0;
+        int oldLine = 0;
+        int newLine = 0;
         boolean inHunk = false;
 
         for (String line : lines) {
             Matcher matcher = HUNK_HEADER_PATTERN.matcher(line);
             if (matcher.matches()) {
-                // Save previous hunk if exists
                 if (inHunk && !currentLines.isEmpty()) {
                     blocks.add(new DiffBlock(
                             fileName, oldStart, newStart,
                             oldLines, newLines,
                             buildHeader(oldStart, oldLines, newStart, newLines),
-                            new ArrayList<>(currentLines)
-                    ));
+                            new ArrayList<>(currentLines)));
                     currentLines.clear();
                 }
 
-                // Parse hunk header
                 oldStart = parseIntOrDefault(matcher.group(1), 1);
                 oldLines = parseIntOrDefault(matcher.group(2), 1);
                 newStart = parseIntOrDefault(matcher.group(3), 1);
                 newLines = parseIntOrDefault(matcher.group(4), 1);
+                oldLine = oldStart;
+                newLine = newStart;
                 inHunk = true;
-            } else if (inHunk) {
-                // Collect diff content lines (+, -, or space prefix)
-                if (!line.isEmpty() && (line.charAt(0) == '+' || line.charAt(0) == '-'
-                        || line.charAt(0) == ' ' || line.startsWith("\\ "))) {
-                    currentLines.add(line);
+            } else if (inHunk && !line.isEmpty()) {
+                char prefix = line.charAt(0);
+                if (prefix == ' ') {
+                    currentLines.add(new DiffLine(LineType.CONTEXT, oldLine, newLine, line));
+                    oldLine++;
+                    newLine++;
+                } else if (prefix == '+') {
+                    currentLines.add(new DiffLine(LineType.ADDED, 0, newLine, line));
+                    newLine++;
+                } else if (prefix == '-') {
+                    currentLines.add(new DiffLine(LineType.DELETED, oldLine, 0, line));
+                    oldLine++;
                 }
+                // Ignore "\ No newline at end of file" and other non-content lines.
             }
         }
 
-        // Save last hunk
         if (inHunk && !currentLines.isEmpty()) {
             blocks.add(new DiffBlock(
                     fileName, oldStart, newStart,
                     oldLines, newLines,
                     buildHeader(oldStart, oldLines, newStart, newLines),
-                    new ArrayList<>(currentLines)
-            ));
+                    new ArrayList<>(currentLines)));
         }
 
         return blocks;

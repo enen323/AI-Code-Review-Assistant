@@ -1,6 +1,8 @@
 package com.ai.code.review.context;
 
 import com.ai.code.review.contract.DiffBlock;
+import com.ai.code.review.contract.DiffLine;
+import com.ai.code.review.contract.LineType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +11,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Unit tests for GitDiffParser with real unified diff format.
+ * Unit tests for GitDiffParser with real unified diff format, including the
+ * DiffLine migration (old/new line numbers and change type).
  */
 class GitDiffParserTest {
 
@@ -20,9 +23,6 @@ class GitDiffParserTest {
         parser = new GitDiffParser();
     }
 
-    /**
-     * Tests parsing a simple diff with a single hunk adding new lines.
-     */
     @Test
     void testParseSimpleAdditionDiff() {
         String diff = """
@@ -39,25 +39,19 @@ class GitDiffParserTest {
         assertEquals(1, blocks.size());
         DiffBlock block = blocks.get(0);
         assertEquals("Test.java", block.filePath());
-
-        // Note: oldStart may default because the header says old start is line 1
         assertEquals(1, block.oldStartLine());
         assertEquals(1, block.newStartLine());
-
         assertEquals(3, block.oldLines());
         assertEquals(6, block.newLines());
 
         assertEquals(5, block.lines().size());
-        assertEquals(" line1", block.lines().get(0));
-        assertEquals("+new line", block.lines().get(1));
-        assertEquals("+another new line", block.lines().get(2));
-        assertEquals(" line2", block.lines().get(3));
-        assertEquals(" line3", block.lines().get(4));
+        assertEquals(" line1", block.lines().get(0).content());
+        assertEquals("+new line", block.lines().get(1).content());
+        assertEquals("+another new line", block.lines().get(2).content());
+        assertEquals(" line2", block.lines().get(3).content());
+        assertEquals(" line3", block.lines().get(4).content());
     }
 
-    /**
-     * Tests parsing a diff with deletions.
-     */
     @Test
     void testParseDeletionDiff() {
         String diff = """
@@ -75,18 +69,13 @@ class GitDiffParserTest {
 
         assertEquals(1, blocks.size());
         DiffBlock block = blocks.get(0);
-
         assertEquals(10, block.oldStartLine());
         assertEquals(10, block.newStartLine());
         assertEquals(7, block.oldLines());
         assertEquals(5, block.newLines());
-
         assertEquals(7, block.lines().size());
     }
 
-    /**
-     * Tests parsing a diff with multiple hunks.
-     */
     @Test
     void testParseMultipleHunks() {
         String diff = """
@@ -108,7 +97,6 @@ class GitDiffParserTest {
 
         assertEquals(2, blocks.size());
 
-        // First hunk
         DiffBlock hunk1 = blocks.get(0);
         assertEquals(1, hunk1.oldStartLine());
         assertEquals(1, hunk1.newStartLine());
@@ -116,7 +104,6 @@ class GitDiffParserTest {
         assertEquals(5, hunk1.newLines());
         assertEquals("@@ -1,4 +1,5 @@", hunk1.header());
 
-        // Second hunk
         DiffBlock hunk2 = blocks.get(1);
         assertEquals(20, hunk2.oldStartLine());
         assertEquals(21, hunk2.newStartLine());
@@ -125,9 +112,6 @@ class GitDiffParserTest {
         assertEquals("@@ -20,3 +21,6 @@", hunk2.header());
     }
 
-    /**
-     * Tests parsing a diff with a single-line context (no comma in counts).
-     */
     @Test
     void testParseSingleLineHunk() {
         String diff = """
@@ -146,9 +130,6 @@ class GitDiffParserTest {
         assertEquals(2, block.newLines());
     }
 
-    /**
-     * Tests parsing a diff where new file starts from line 0.
-     */
     @Test
     void testParseNewFileDiff() {
         String diff = """
@@ -170,9 +151,6 @@ class GitDiffParserTest {
         assertEquals(4, block.lines().size());
     }
 
-    /**
-     * Tests parsing an empty diff returns empty list.
-     */
     @Test
     void testParseEmptyDiff() {
         List<DiffBlock> blocks = parser.parseDiff("Empty.java", "");
@@ -182,9 +160,6 @@ class GitDiffParserTest {
         assertTrue(blocks.isEmpty());
     }
 
-    /**
-     * Tests parsing a real-world git diff with file header lines.
-     */
     @Test
     void testParseRealWorldDiff() {
         String diff = """
@@ -218,18 +193,88 @@ class GitDiffParserTest {
 
         assertEquals(2, blocks.size());
 
-        // First hunk
         DiffBlock hunk1 = blocks.get(0);
         assertEquals(15, hunk1.oldStartLine());
         assertEquals(15, hunk1.newStartLine());
         assertEquals(6, hunk1.oldLines());
         assertEquals(8, hunk1.newLines());
 
-        // Second hunk
         DiffBlock hunk2 = blocks.get(1);
         assertEquals(45, hunk2.oldStartLine());
         assertEquals(47, hunk2.newStartLine());
         assertEquals(8, hunk2.oldLines());
         assertEquals(9, hunk2.newLines());
+    }
+
+    @Test
+    void contextLinesCarryBothLineNumbers() {
+        String diff = """
+                @@ -1,3 +1,6 @@
+                 line1
+                +new line
+                +another new line
+                 line2
+                 line3
+                """;
+
+        List<DiffBlock> blocks = parser.parseDiff("Test.java", diff);
+        List<DiffLine> lines = blocks.get(0).lines();
+
+        assertEquals(LineType.CONTEXT, lines.get(0).type());
+        assertEquals(1, lines.get(0).oldLineNumber());
+        assertEquals(1, lines.get(0).newLineNumber());
+
+        assertEquals(LineType.ADDED, lines.get(1).type());
+        assertEquals(0, lines.get(1).oldLineNumber());
+        assertEquals(2, lines.get(1).newLineNumber());
+
+        assertEquals(LineType.CONTEXT, lines.get(3).type());
+        assertEquals(2, lines.get(3).oldLineNumber());
+        assertEquals(4, lines.get(3).newLineNumber());
+    }
+
+    @Test
+    void deletedFilePreservesDeletedLinesWithOldNumbers() {
+        String diff = """
+                @@ -1,3 +0,0 @@
+                -line one
+                -line two
+                -line three
+                """;
+
+        List<DiffBlock> blocks = parser.parseDiff("Gone.java", diff);
+        List<DiffLine> lines = blocks.get(0).lines();
+
+        assertEquals(3, lines.size());
+        assertEquals(LineType.DELETED, lines.get(0).type());
+        assertEquals(1, lines.get(0).oldLineNumber());
+        assertEquals(0, lines.get(0).newLineNumber());
+        assertEquals("-line one", lines.get(0).content());
+
+        assertEquals(LineType.DELETED, lines.get(2).type());
+        assertEquals(3, lines.get(2).oldLineNumber());
+        assertEquals(0, lines.get(2).newLineNumber());
+    }
+
+    @Test
+    void addedFileCarriesAddedLinesWithNewNumbers() {
+        String diff = """
+                @@ -0,0 +1,3 @@
+                +first
+                +second
+                +third
+                """;
+
+        List<DiffBlock> blocks = parser.parseDiff("New.java", diff);
+        List<DiffLine> lines = blocks.get(0).lines();
+
+        assertEquals(3, lines.size());
+        assertEquals(LineType.ADDED, lines.get(0).type());
+        assertEquals(0, lines.get(0).oldLineNumber());
+        assertEquals(1, lines.get(0).newLineNumber());
+
+        assertEquals(LineType.ADDED, lines.get(2).type());
+        assertEquals(0, lines.get(2).oldLineNumber());
+        assertEquals(3, lines.get(2).newLineNumber());
     }
 }

@@ -1,6 +1,11 @@
 package com.ai.code.review.bootstrap.config;
 
 import com.ai.code.review.contract.ScmClient;
+import com.ai.code.review.context.ContextBuilder;
+import com.ai.code.review.context.ContextWindowBuilder;
+import com.ai.code.review.context.GitDiffParser;
+import com.ai.code.review.context.JavaAstAnalyzer;
+import com.ai.code.review.context.RelatedFileResolver;
 import com.ai.code.review.context.ReviewLimits;
 import com.ai.code.review.context.SourceWorkspaceService;
 import org.springframework.context.annotation.Bean;
@@ -8,7 +13,8 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * Wires the {@code context} module: maps bound {@code review.*} properties to
- * {@link ReviewLimits} and constructs the source workspace service.
+ * {@link ReviewLimits} and constructs the source workspace, AST, window, and
+ * related-file collaborators plus the {@link ContextBuilder}.
  */
 @Configuration
 public class ContextConfiguration {
@@ -32,6 +38,30 @@ public class ContextConfiguration {
     @Bean
     public SourceWorkspaceService sourceWorkspaceService(ScmClient scmClient, ReviewLimits limits) {
         return new SourceWorkspaceService(scmClient, limits);
+    }
+
+    @Bean
+    public JavaAstAnalyzer javaAstAnalyzer() {
+        return new JavaAstAnalyzer();
+    }
+
+    @Bean
+    public ContextWindowBuilder contextWindowBuilder(GitDiffParser diffParser, ReviewLimits limits) {
+        return new ContextWindowBuilder(diffParser, limits);
+    }
+
+    @Bean
+    public RelatedFileResolver relatedFileResolver(JavaAstAnalyzer astAnalyzer, ReviewLimits limits) {
+        return new RelatedFileResolver(astAnalyzer, limits);
+    }
+
+    @Bean
+    public ContextBuilder contextBuilder(GitDiffParser diffParser, ScmClient scmClient,
+                                         SourceWorkspaceService workspaceService, ReviewLimits limits,
+                                         ContextWindowBuilder windowBuilder, JavaAstAnalyzer astAnalyzer,
+                                         RelatedFileResolver relatedFileResolver) {
+        return new ContextBuilder(diffParser, scmClient, workspaceService, limits,
+                windowBuilder, astAnalyzer, relatedFileResolver);
     }
 
     private static long orDefault(Long value, long fallback) {

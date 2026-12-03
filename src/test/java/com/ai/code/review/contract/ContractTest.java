@@ -126,7 +126,7 @@ class ContractTest {
         assertNotNull(input.staticAnalysis());
 
         // Kept/moved shared records.
-        DiffBlock diffBlock = new DiffBlock("File.java", 1, 1, 1, 1, "@@ -1,1 +1,1 @@", List.of(" x"));
+        DiffBlock diffBlock = new DiffBlock("File.java", 1, 1, 1, 1, "@@ -1,1 +1,1 @@", List.of(new DiffLine(LineType.CONTEXT, 1, 1, " x")));
         assertEquals("File.java", diffBlock.filePath());
         ReviewResultList resultList = new ReviewResultList(List.of(sampleResult()));
         assertEquals(1, resultList.results().size());

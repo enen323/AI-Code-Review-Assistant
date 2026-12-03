@@ -267,11 +267,11 @@ class ArchitectureAgentTest {
                 "src/main/java/com/example/controller/UserController.java",
                 23, 25, 3, 5,
                 "@@ -23,3 +25,5 @@",
-                List.of(" @RestController",
-                        " public class UserController {",
-                        "+    @Autowired",
-                        "+    private UserRepository userRepository;",
-                        " }"));
+                List.of(new DiffLine(LineType.CONTEXT, 0, 0, " @RestController"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, " public class UserController {"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "+    @Autowired"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "+    private UserRepository userRepository;"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, " }")));
         return new CodeContext(
                 prId,
                 List.of(changedFile),

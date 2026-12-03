@@ -266,11 +266,11 @@ class CodeStyleAgentTest {
                 "src/main/java/com/example/MyClass.java",
                 10, 12, 5, 8,
                 "@@ -10,5 +12,8 @@",
-                List.of(" public void process() {",
-                        "-    int x = 100;",
-                        "+    int x = calculateValue();",
-                        "     System.out.println(x);",
-                        " }"));
+                List.of(new DiffLine(LineType.CONTEXT, 0, 0, " public void process() {"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "-    int x = 100;"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "+    int x = calculateValue();"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, "     System.out.println(x);"),
+                        new DiffLine(LineType.CONTEXT, 0, 0, " }")));
         return new CodeContext(
                 prId,
                 List.of(changedFile),

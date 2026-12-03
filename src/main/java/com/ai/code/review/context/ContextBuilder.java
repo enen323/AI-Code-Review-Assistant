@@ -1,290 +1,186 @@
 package com.ai.code.review.context;
 
-import com.ai.code.review.contract.*;
+import com.ai.code.review.contract.BuildSystem;
+import com.ai.code.review.contract.ChangeType;
+import com.ai.code.review.contract.ChangedFile;
+import com.ai.code.review.contract.CodeContext;
+import com.ai.code.review.contract.ContextWindow;
+import com.ai.code.review.contract.DependencyEdge;
+import com.ai.code.review.contract.DependencyGraph;
+import com.ai.code.review.contract.DiffBlock;
+import com.ai.code.review.contract.RelatedFile;
+import com.ai.code.review.contract.ReviewTask;
+import com.ai.code.review.contract.ScmClient;
+import com.ai.code.review.contract.SourceWorkspace;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
-import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 /**
- * Builds CodeContext for agents from a ReviewTask.
+ * Builds a real {@link CodeContext} for a review task: isolated source workspace,
+ * changed-file contents, parsed diff blocks, context windows, Java AST summaries,
+ * one-hop related files, and a bounded dependency graph.
  *
- * For the MVP, this parses diff content into ChangedFile and DiffBlock lists
- * and generates a simple dependency graph string from file extensions and imports.
+ * {@code astSupported} is true only when at least one changed {@code .java} file
+ * parses successfully. AST parse failures, non-Maven workspaces, ambiguous
+ * references, and limit hits are recorded as diagnostics; real text context is
+ * preserved even when a step fails.
  */
-@Component
 public class ContextBuilder {
 
     private static final Logger log = LoggerFactory.getLogger(ContextBuilder.class);
 
     private final GitDiffParser diffParser;
     private final ScmClient scmClient;
+    private final SourceWorkspaceService workspaceService;
+    private final ReviewLimits limits;
+    private final ContextWindowBuilder windowBuilder;
+    private final JavaAstAnalyzer astAnalyzer;
+    private final RelatedFileResolver resolver;
 
-    private static final Pattern IMPORT_PATTERN =
-            Pattern.compile("^[+-]?import\\s+(?:static\\s+)?([a-zA-Z0-9_.]+)\\s*;\\s*$", Pattern.MULTILINE);
-
-    public ContextBuilder(GitDiffParser diffParser, ScmClient scmClient) {
+    public ContextBuilder(GitDiffParser diffParser, ScmClient scmClient,
+                          SourceWorkspaceService workspaceService, ReviewLimits limits,
+                          ContextWindowBuilder windowBuilder, JavaAstAnalyzer astAnalyzer,
+                          RelatedFileResolver resolver) {
         this.diffParser = diffParser;
         this.scmClient = scmClient;
+        this.workspaceService = workspaceService;
+        this.limits = limits;
+        this.windowBuilder = windowBuilder;
+        this.astAnalyzer = astAnalyzer;
+        this.resolver = resolver;
     }
 
-    /**
-     * Builds a CodeContext for the given review task.
-     *
-     * @param task the review task
-     * @return the built CodeContext
-     */
     public CodeContext build(ReviewTask task) {
-        List<ChangedFile> changedFiles;
-        List<DiffBlock> diffBlocks = new ArrayList<>();
-        try {
-            changedFiles = scmClient.getMergeRequestFiles(
-                    task.repositoryId(), task.mergeRequestId(), task.sourceSha(), task.targetSha());
-            for (ChangedFile file : changedFiles) {
-                diffBlocks.addAll(diffParser.parseDiff(file.newPath(), file.diffContent()));
+        List<String> diagnostics = new ArrayList<>();
+        List<ChangedFile> changedFiles = fetchChangedFiles(task, diagnostics);
+
+        SourceWorkspace workspace = null;
+        List<ChangedFile> effective = changedFiles;
+        if (!changedFiles.isEmpty()) {
+            try {
+                workspace = workspaceService.createWorkspace(task);
+                effective = workspaceService.enrichChangedFiles(task, workspace, changedFiles);
+                if (workspace.buildSystem() != BuildSystem.MAVEN) {
+                    diagnostics.add("Workspace is not a Maven project; text context retained");
+                }
+            } catch (RuntimeException e) {
+                log.warn("Failed to build source workspace for task {}: {}", task.prId(), e.getMessage());
+                diagnostics.add("Failed to build source workspace: " + e.getMessage());
+                if (workspace != null) {
+                    workspaceService.cleanup(workspace);
+                }
+                workspace = null;
+                effective = changedFiles;
             }
+        }
+
+        List<DiffBlock> diffBlocks = new ArrayList<>();
+        for (ChangedFile file : effective) {
+            diffBlocks.addAll(diffParser.parseDiff(path(file), file.diffContent()));
+        }
+
+        List<ContextWindow> windows = new ArrayList<>();
+        for (ChangedFile file : effective) {
+            windows.addAll(windowBuilder.buildWindows(
+                    file, limits.contextLinesBefore(), limits.contextLinesAfter()));
+        }
+
+        boolean astSupported = runAst(effective, diagnostics);
+
+        CodeContext analysisContext = new CodeContext(
+                task.prId(), effective, diffBlocks, windows,
+                List.of(), null, workspace, astSupported, diagnostics);
+
+        RelatedFileResolver.Resolution resolution =
+                resolver.resolve(analysisContext, limits.maxRelatedFiles());
+        diagnostics.addAll(resolution.diagnostics());
+
+        DependencyGraph graph = buildGraph(effective, resolution.relatedFiles(),
+                resolution.edges(), diagnostics);
+
+        return new CodeContext(
+                task.prId(),
+                effective,
+                diffBlocks,
+                windows,
+                resolution.relatedFiles(),
+                graph,
+                workspace,
+                astSupported,
+                List.copyOf(diagnostics));
+    }
+
+    private List<ChangedFile> fetchChangedFiles(ReviewTask task, List<String> diagnostics) {
+        try {
+            List<ChangedFile> files = scmClient.getMergeRequestFiles(
+                    task.repositoryId(), task.mergeRequestId(), task.sourceSha(), task.targetSha());
+            return files != null ? files : List.of();
         } catch (Exception e) {
             log.warn("Failed to fetch changed files for task {}: {}", task.prId(), e.getMessage());
-            changedFiles = List.of();
+            diagnostics.add("Failed to fetch changed files: " + e.getMessage());
+            return List.of();
         }
-
-        if (changedFiles.isEmpty()) {
-            log.warn("No changed files for task {}. Review will have no file context.", task.prId());
-        }
-
-        return new CodeContext(
-                task.prId(),
-                changedFiles,
-                diffBlocks,
-                null,   // contextWindows — populated in Task 5
-                null,   // relatedFiles — populated in Task 5
-                null,   // dependencyGraph — populated in Task 5
-                null,   // sourceWorkspace — populated in Task 5
-                false,  // astSupported
-                List.of()  // diagnostics
-        );
     }
 
-    /**
-     * Builds a CodeContext from already-fetched diff content (for testing).
-     *
-     * @param task        the review task
-     * @param diffContent the raw diff content
-     * @return the built CodeContext
-     */
-    public CodeContext buildWithDiff(ReviewTask task, String diffContent) {
-        DiffParserResult parsed = parseDiffContent(task.prId(), diffContent);
-
-        return new CodeContext(
-                task.prId(),
-                parsed.changedFiles,
-                parsed.diffBlocks,
-                null,
-                null,
-                null,
-                null,
-                false,
-                List.of()
-        );
-    }
-
-    /**
-     * Parses raw diff content into ChangedFile and DiffBlock lists.
-     */
-    private DiffParserResult parseDiffContent(String prId, String diffContent) {
-        List<ChangedFile> changedFiles = new ArrayList<>();
-        List<DiffBlock> allDiffBlocks = new ArrayList<>();
-
-        if (diffContent == null || diffContent.isBlank()) {
-            return new DiffParserResult(changedFiles, allDiffBlocks);
-        }
-
-        // Split on diff --git lines (MULTILINE so ^ matches each line start)
-        // String.split() lacks MULTILINE flag, use Pattern.compile()
-        Pattern diffSplitPattern = Pattern.compile("(?m)(?=^diff --git )");
-        String[] fileDiffs = diffSplitPattern.split(diffContent);
-        if (fileDiffs.length == 0) {
-            fileDiffs = new String[]{diffContent};
-        }
-
-        for (String fileDiff : fileDiffs) {
-            if (fileDiff.isBlank()) {
+    private boolean runAst(List<ChangedFile> files, List<String> diagnostics) {
+        boolean anyParsed = false;
+        for (ChangedFile file : files) {
+            if (!path(file).endsWith(".java")) {
                 continue;
             }
-
-            // Extract file path from ---/+++ lines
-            String filePath = extractFilePath(fileDiff);
-            if (filePath == null) {
+            String content = file.changeType() == ChangeType.DELETED
+                    ? file.oldContent() : file.newContent();
+            if (content == null) {
                 continue;
             }
-
-            // Determine change type
-            ChangeType changeType = determineChangeType(fileDiff);
-
-            // Count additions and deletions
-            int additions = countLinesByPrefix(fileDiff, '+');
-            int deletions = countLinesByPrefix(fileDiff, '-');
-
-            // Parse diff blocks
-            List<DiffBlock> diffBlocks = diffParser.parseDiff(filePath, fileDiff);
-
-            changedFiles.add(new ChangedFile(
-                    filePath, changeType, additions, deletions, fileDiff
-            ));
-            allDiffBlocks.addAll(diffBlocks);
-        }
-
-        return new DiffParserResult(changedFiles, allDiffBlocks);
-    }
-
-    /**
-     * Extracts the file path from a diff section.
-     */
-    private String extractFilePath(String fileDiff) {
-        // Try +++ line first (new file path)
-        Pattern plusPattern = Pattern.compile("^\\+\\+\\+\\s+b/(.*)$", Pattern.MULTILINE);
-        Matcher matcher = plusPattern.matcher(fileDiff);
-        if (matcher.find()) {
-            String path = matcher.group(1).trim();
-            if (!path.equals("/dev/null")) {
-                return path;
+            Optional<JavaAstSummary> summary = astAnalyzer.analyze(content);
+            if (summary.isPresent()) {
+                anyParsed = true;
+            } else {
+                diagnostics.add("AST parse failed for " + path(file));
             }
         }
+        return anyParsed;
+    }
 
-        // Fall back to --- line
-        Pattern minusPattern = Pattern.compile("^---\\s+a/(.*)$", Pattern.MULTILINE);
-        matcher = minusPattern.matcher(fileDiff);
-        if (matcher.find()) {
-            String path = matcher.group(1).trim();
-            if (!path.equals("/dev/null")) {
-                return path;
+    private DependencyGraph buildGraph(List<ChangedFile> files, List<RelatedFile> relatedFiles,
+                                       List<DependencyEdge> edges, List<String> diagnostics) {
+        LinkedHashSet<String> nodes = new LinkedHashSet<>();
+        for (ChangedFile file : files) {
+            nodes.add(path(file));
+        }
+        for (RelatedFile related : relatedFiles) {
+            nodes.add(related.filePath());
+        }
+
+        LinkedHashSet<DependencyEdge> boundedEdges = new LinkedHashSet<>();
+        for (DependencyEdge edge : edges) {
+            if (boundedEdges.size() >= limits.maxGraphEdges()) {
+                diagnostics.add("Dependency graph edge limit (" + limits.maxGraphEdges() + ") reached");
+                break;
             }
+            boundedEdges.add(edge);
         }
 
-        // Fall back to diff --git line
-        Pattern diffPattern = Pattern.compile("^diff --git a/(.*)\\s+b/.*$", Pattern.MULTILINE);
-        matcher = diffPattern.matcher(fileDiff);
-        if (matcher.find()) {
-            return matcher.group(1).trim();
-        }
-
-        return null;
-    }
-
-    /**
-     * Determines the ChangeType from a diff section.
-     */
-    private ChangeType determineChangeType(String fileDiff) {
-        if (fileDiff.contains("new file mode")) {
-            return ChangeType.ADDED;
-        }
-        if (fileDiff.contains("deleted file mode")) {
-            return ChangeType.DELETED;
-        }
-        if (fileDiff.contains("rename from")) {
-            return ChangeType.RENAMED;
-        }
-        return ChangeType.MODIFIED;
-    }
-
-    /**
-     * Counts lines starting with a given prefix character in a diff.
-     * Skips the ---/+++ metadata lines that are exactly three repeated prefix chars.
-     */
-    private int countLinesByPrefix(String fileDiff, char prefix) {
-        int count = 0;
-        String triplePrefix = String.valueOf(prefix).repeat(3);
-        String[] lines = fileDiff.split("\n");
-        for (String line : lines) {
-            if (line.startsWith(String.valueOf(prefix)) && !line.startsWith(triplePrefix)) {
-                count++;
+        LinkedHashSet<String> boundedNodes = new LinkedHashSet<>();
+        for (String node : nodes) {
+            if (boundedNodes.size() >= limits.maxGraphNodes()) {
+                diagnostics.add("Dependency graph node limit (" + limits.maxGraphNodes() + ") reached");
+                break;
             }
+            boundedNodes.add(node);
         }
-        return count;
+
+        return new DependencyGraph(Set.copyOf(boundedNodes), Set.copyOf(boundedEdges));
     }
 
-    /**
-     * Builds a simple dependency graph string from file imports and extensions.
-     */
-    private String buildDependencyGraph(List<ChangedFile> changedFiles) {
-        if (changedFiles.isEmpty()) {
-            return "";
-        }
-
-        StringBuilder graph = new StringBuilder();
-        Set<String> extensions = new LinkedHashSet<>();
-        Map<String, Set<String>> fileImports = new LinkedHashMap<>();
-
-        for (ChangedFile file : changedFiles) {
-            // Collect file extensions
-            String ext = getFileExtension(file.filePath());
-            if (ext != null) {
-                extensions.add(ext);
-            }
-
-            // Extract imports from diff content
-            Set<String> imports = extractImports(file.diffContent());
-            if (!imports.isEmpty()) {
-                fileImports.put(file.filePath(), imports);
-            }
-        }
-
-        // Build extension-based graph
-        graph.append("File extensions: ");
-        graph.append(String.join(", ", extensions));
-        graph.append("\n");
-
-        // Build import-based dependencies
-        if (!fileImports.isEmpty()) {
-            graph.append("Dependencies:\n");
-            for (Map.Entry<String, Set<String>> entry : fileImports.entrySet()) {
-                graph.append("  ").append(entry.getKey()).append(" imports: ");
-                graph.append(String.join(", ", entry.getValue()));
-                graph.append("\n");
-            }
-        }
-
-        return graph.toString();
+    private String path(ChangedFile file) {
+        return file.changeType() == ChangeType.DELETED ? file.oldPath() : file.newPath();
     }
-
-    /**
-     * Extracts Java import statements from diff content.
-     */
-    private Set<String> extractImports(String diffContent) {
-        Set<String> imports = new LinkedHashSet<>();
-        if (diffContent == null) {
-            return imports;
-        }
-
-        Matcher matcher = IMPORT_PATTERN.matcher(diffContent);
-        while (matcher.find()) {
-            imports.add(matcher.group(1));
-        }
-        return imports;
-    }
-
-    /**
-     * Gets the file extension from a file path.
-     */
-    private String getFileExtension(String filePath) {
-        if (filePath == null) {
-            return null;
-        }
-        int lastDot = filePath.lastIndexOf('.');
-        if (lastDot < 0) {
-            return null;
-        }
-        return filePath.substring(lastDot);
-    }
-
-    /**
-     * Internal result holder for parsed diff content.
-     */
-    private record DiffParserResult(
-            List<ChangedFile> changedFiles,
-            List<DiffBlock> diffBlocks
-    ) {}
 }

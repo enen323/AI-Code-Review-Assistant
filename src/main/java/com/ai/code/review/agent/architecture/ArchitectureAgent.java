@@ -193,8 +193,8 @@ public class ArchitectureAgent implements ReviewAgent {
                 sb.append("### File: ").append(block.filePath()).append("\n");
                 sb.append("```\n");
                 sb.append(block.header()).append("\n");
-                for (String line : block.lines()) {
-                    sb.append(line).append("\n");
+                for (DiffLine line : block.lines()) {
+                    sb.append(line.content()).append("\n");
                 }
                 sb.append("```\n\n");
             }

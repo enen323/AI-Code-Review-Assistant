@@ -9,5 +9,5 @@ public record DiffBlock(
     int oldLines,
     int newLines,
     String header,
-    List<String> lines
+    List<DiffLine> lines
 ) {}
