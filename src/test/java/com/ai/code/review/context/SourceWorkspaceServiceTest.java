@@ -209,12 +209,12 @@ class SourceWorkspaceServiceTest {
     }
 
     @Test
-    void workspaceFileOverLimitFailsExplicitly() throws Exception {
+    void workspaceFileOverLimitIsTruncatedAndMarked() throws Exception {
         ScmClient scmClient = mock(ScmClient.class);
         byte[] archive = tarGz(
                 dir("repo"),
                 file("repo/pom.xml", "<project/>"),
-                file("repo/src/Big.java", "1234567890"));
+                file("repo/src/Big.java", "line1\nline2\nline3\n"));
         when(scmClient.downloadArchive("123", "source-sha")).thenReturn(archive);
 
         ReviewLimits limits = new ReviewLimits(
@@ -225,19 +225,22 @@ class SourceWorkspaceServiceTest {
         SourceWorkspace workspace = service.createWorkspace(task);
         ChangedFile big = changed("src/Big.java", "src/Big.java", ChangeType.ADDED);
 
-        assertThrows(IllegalStateException.class,
-                () -> service.enrichChangedFiles(task, workspace, List.of(big)));
+        List<ChangedFile> enriched = service.enrichChangedFiles(task, workspace, List.of(big));
+
+        ChangedFile updated = enriched.get(0);
+        assertTrue(updated.truncated());
+        assertEquals("line1", updated.newContent());
     }
 
     @Test
-    void targetShaFileOverLimitFailsExplicitly() throws Exception {
+    void targetShaFileOverLimitIsTruncatedAndMarked() throws Exception {
         ScmClient scmClient = mock(ScmClient.class);
         byte[] archive = tarGz(
                 dir("repo"),
                 file("repo/pom.xml", "<project/>"));
         when(scmClient.downloadArchive("123", "source-sha")).thenReturn(archive);
         when(scmClient.getFileContent("123", "target-sha", "src/Big.java"))
-                .thenReturn("1234567890");
+                .thenReturn("line1\nline2\n");
 
         ReviewLimits limits = new ReviewLimits(
                 1024 * 1024, 100, 5, 10, 10, 20, 500, 2000,
@@ -247,8 +250,11 @@ class SourceWorkspaceServiceTest {
         SourceWorkspace workspace = service.createWorkspace(task);
         ChangedFile big = changed("src/Big.java", "src/Big.java", ChangeType.DELETED);
 
-        assertThrows(IllegalStateException.class,
-                () -> service.enrichChangedFiles(task, workspace, List.of(big)));
+        List<ChangedFile> enriched = service.enrichChangedFiles(task, workspace, List.of(big));
+
+        ChangedFile updated = enriched.get(0);
+        assertTrue(updated.truncated());
+        assertEquals("line1", updated.oldContent());
     }
 
     @Test
@@ -277,7 +283,7 @@ class SourceWorkspaceServiceTest {
     }
 
     private static ChangedFile changed(String oldPath, String newPath, ChangeType type) {
-        return new ChangedFile(oldPath, newPath, type, 0, 0, "diff", null, null);
+        return new ChangedFile(oldPath, newPath, type, 0, 0, "diff", null, null, false);
     }
 
     private static byte[] tarGz(Spec... specs) throws IOException {

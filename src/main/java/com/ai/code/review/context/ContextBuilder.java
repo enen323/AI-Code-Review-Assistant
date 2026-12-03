@@ -80,6 +80,12 @@ public class ContextBuilder {
             }
         }
 
+        for (ChangedFile file : effective) {
+            if (file.truncated()) {
+                diagnostics.add("content truncated for " + path(file));
+            }
+        }
+
         List<DiffBlock> diffBlocks = new ArrayList<>();
         for (ChangedFile file : effective) {
             diffBlocks.addAll(diffParser.parseDiff(path(file), file.diffContent()));
@@ -177,7 +183,15 @@ public class ContextBuilder {
             boundedNodes.add(node);
         }
 
-        return new DependencyGraph(Set.copyOf(boundedNodes), Set.copyOf(boundedEdges));
+        // Drop edges whose endpoint did not survive the node bound.
+        LinkedHashSet<DependencyEdge> survivingEdges = new LinkedHashSet<>();
+        for (DependencyEdge edge : boundedEdges) {
+            if (boundedNodes.contains(edge.source()) && boundedNodes.contains(edge.target())) {
+                survivingEdges.add(edge);
+            }
+        }
+
+        return new DependencyGraph(Set.copyOf(boundedNodes), Set.copyOf(survivingEdges));
     }
 
     private String path(ChangedFile file) {

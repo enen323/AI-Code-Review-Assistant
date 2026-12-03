@@ -37,12 +37,13 @@ class ContractTest {
         assertEquals(1, compat.deletions());
         assertEquals("diff content", compat.diffContent());
 
-        // Canonical 8-arg shape.
+        // Canonical 9-arg shape.
         ChangedFile full = new ChangedFile(
-                "old/A.java", "new/A.java", ChangeType.RENAMED, 0, 0, "diff", "old", "new");
+                "old/A.java", "new/A.java", ChangeType.RENAMED, 0, 0, "diff", "old", "new", false);
         assertEquals("new/A.java", full.filePath());
         assertEquals("old/A.java", full.oldPath());
         assertEquals("new/A.java", full.newPath());
+        assertFalse(full.truncated());
     }
 
     @Test

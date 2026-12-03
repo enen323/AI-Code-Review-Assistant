@@ -31,7 +31,7 @@ class ContextWindowBuilderTest {
     void clampsWindowToFileBoundsAndMarksTruncated() {
         ChangedFile file = new ChangedFile(
                 "a/Service.java", "a/Service.java", ChangeType.MODIFIED, 0, 0,
-                "@@ -2,2 +2,2 @@\n line2\n line3\n", null, FIVE_LINES);
+                "@@ -2,2 +2,2 @@\n line2\n line3\n", null, FIVE_LINES, false);
 
         List<ContextWindow> windows = builder.buildWindows(file, 10, 10);
 
@@ -48,7 +48,7 @@ class ContextWindowBuilderTest {
     void deletedFileUsesOldLinesAndOldPath() {
         ChangedFile file = new ChangedFile(
                 "a/Old.java", "/dev/null", ChangeType.DELETED, 0, 0,
-                "@@ -1,3 +0,0 @@\n-line1\n-line2\n-line3\n", FIVE_LINES, null);
+                "@@ -1,3 +0,0 @@\n-line1\n-line2\n-line3\n", FIVE_LINES, null, false);
 
         List<ContextWindow> windows = builder.buildWindows(file, 1, 1);
 
@@ -65,7 +65,7 @@ class ContextWindowBuilderTest {
     void renamedFileUsesNewLinesAndNewPath() {
         ChangedFile file = new ChangedFile(
                 "a/Old.java", "a/New.java", ChangeType.RENAMED, 0, 0,
-                "@@ -1,2 +1,2 @@\n line1\n line2\n", null, FIVE_LINES);
+                "@@ -1,2 +1,2 @@\n line1\n line2\n", null, FIVE_LINES, false);
 
         List<ContextWindow> windows = builder.buildWindows(file, 1, 1);
 
@@ -85,7 +85,7 @@ class ContextWindowBuilderTest {
 
         ChangedFile file = new ChangedFile(
                 "a/Big.java", "a/Big.java", ChangeType.MODIFIED, 0, 0,
-                "@@ -1,1 +1,1 @@\n abcdefghijklmnop\n", null, "abcdefghijklmnopqrstuvwxyz");
+                "@@ -1,1 +1,1 @@\n abcdefghijklmnop\n", null, "abcdefghijklmnopqrstuvwxyz", false);
 
         List<ContextWindow> windows = tinyBuilder.buildWindows(file, 0, 0);
 
@@ -95,10 +95,28 @@ class ContextWindowBuilderTest {
     }
 
     @Test
+    void pureDeletionHunkInModifiedFileAnchorsNewLineSpace() {
+        String content = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n";
+        ChangedFile file = new ChangedFile(
+                "a/Service.java", "a/Service.java", ChangeType.MODIFIED, 0, 0,
+                "@@ -10,3 +7,0 @@\n-line a\n-line b\n-line c\n", null, content, false);
+
+        List<ContextWindow> windows = builder.buildWindows(file, 1, 1);
+
+        assertEquals(1, windows.size());
+        ContextWindow window = windows.get(0);
+        // Zero-width deletion anchors at new line 7, not old line 10.
+        assertEquals(6, window.startLine());
+        assertEquals(8, window.endLine());
+        assertEquals(List.of("l6", "l7", "l8"), window.lines());
+        assertFalse(window.truncated());
+    }
+
+    @Test
     void returnsEmptyWhenContentMissing() {
         ChangedFile file = new ChangedFile(
                 "a/Empty.java", "a/Empty.java", ChangeType.MODIFIED, 0, 0,
-                "@@ -1,1 +1,1 @@\n x\n", null, null);
+                "@@ -1,1 +1,1 @@\n x\n", null, null, false);
 
         assertTrue(builder.buildWindows(file, 10, 10).isEmpty());
     }

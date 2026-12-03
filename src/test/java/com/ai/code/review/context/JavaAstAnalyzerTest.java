@@ -73,7 +73,7 @@ class JavaAstAnalyzerTest {
     }
 
     @Test
-    void collectsUsedSimpleTypes() throws IOException {
+    void collectsUsedTypeNames() throws IOException {
         Path file = write("Uses.java", """
                 package a;
 
@@ -86,9 +86,9 @@ class JavaAstAnalyzerTest {
         Optional<CompilationUnit> unit = analyzer.parse(Files.readString(file));
         assertTrue(unit.isPresent());
 
-        Set<String> used = analyzer.usedSimpleTypes(unit.get());
+        Set<String> used = analyzer.usedTypeNames(unit.get());
         assertTrue(used.contains("Helper"), "simple Helper type usage should be collected");
-        assertFalse(used.contains("java.util.List"), "qualified names are not simple");
+        assertTrue(used.contains("java.util.List"), "qualified type names should be collected");
     }
 
     private Path write(String name, String content) throws IOException {

@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -27,13 +28,14 @@ import java.util.Set;
 /**
  * Resolves one-hop references from changed Java files to other workspace files.
  *
- * Resolution never guesses: an exact import or same-package simple type reference
- * produces an edge and a related file only when exactly one workspace file
- * declares the referenced package + top-level type. A name declared by more than
- * one workspace file is ambiguous and yields a diagnostic without a node or edge.
- * Wildcard imports, static imports, and nested-type references are not resolved.
- * External references (JDK/third-party) that have no workspace declaration are
- * simply ignored.
+ * An exact import or type usage produces an edge and a related file only when
+ * exactly one workspace file declares the referenced package + top-level type.
+ * Nested references ({@code Outer.Inner}) and nested imports map to the file
+ * declaring the top-level {@code Outer}. A name declared by more than one
+ * workspace file is ambiguous and yields a diagnostic without a node or edge.
+ * Wildcard imports, static imports, and unresolved imports (including external
+ * JDK/third-party imports) each yield a diagnostic naming the source file and
+ * the raw symbol.
  */
 public class RelatedFileResolver {
 
@@ -63,6 +65,7 @@ public class RelatedFileResolver {
         Set<DependencyEdge> edges = new LinkedHashSet<>();
         List<String> diagnostics = new ArrayList<>();
 
+        // shortcut: diagnostics are unbounded for now; cap per-reference reporting later if needed.
         for (ChangedFile file : context.changedFiles()) {
             String sourcePath = sourcePath(file);
             if (sourcePath == null || !sourcePath.endsWith(".java")) {
@@ -83,63 +86,72 @@ public class RelatedFileResolver {
             declaredTypes.addAll(summary.nestedTypes());
             Set<String> coveredByImport = new HashSet<>();
 
-            // (a) exact imports
+            // (a) imports: static/wildcard are reported, exact/nested are resolved
             for (String imp : summary.imports()) {
-                if (imp.startsWith("static ") || imp.endsWith(".*")) {
-                    continue; // static/wildcard imports are not resolved
-                }
-                int dot = imp.lastIndexOf('.');
-                if (dot <= 0) {
-                    continue; // default-package or malformed import
-                }
-                String targetPkg = imp.substring(0, dot);
-                String type = imp.substring(dot + 1);
-                if (type.isBlank() || type.contains(".")) {
-                    continue; // nested-type reference is not resolved
-                }
-                coveredByImport.add(type);
-                resolveTarget(sourcePath, targetPkg, type, DependencyEdgeType.IMPORT,
-                        typeIndex, workspace, related, edges, diagnostics, maxFiles);
-            }
-
-            // (b) same-package simple type usages
-            for (String name : astAnalyzer.usedSimpleTypes(unit)) {
-                if (coveredByImport.contains(name) || declaredTypes.contains(name)) {
+                if (imp.isBlank()) {
                     continue;
                 }
-                resolveTarget(sourcePath, pkg, name, DependencyEdgeType.SAME_PACKAGE,
-                        typeIndex, workspace, related, edges, diagnostics, maxFiles);
+                if (imp.startsWith("static ")) {
+                    diagnostics.add("static import '" + imp + "' in " + sourcePath
+                            + " not resolved (static imports are not resolved)");
+                    continue;
+                }
+                if (imp.endsWith(".*")) {
+                    diagnostics.add("wildcard import '" + imp + "' in " + sourcePath
+                            + " not resolved (wildcard imports are not resolved)");
+                    continue;
+                }
+                ImportRef ref = parseImport(imp);
+                coveredByImport.add(ref.topLevelType);
+                resolveReference(sourcePath, ref.packageName, ref.topLevelType,
+                        DependencyEdgeType.IMPORT, imp, typeIndex, workspace,
+                        related, edges, diagnostics, maxFiles, true);
+            }
+
+            // (b) same-package type usages (simple and qualified/nested)
+            for (String name : astAnalyzer.usedTypeNames(unit)) {
+                String topLevel = topLevelSegment(name);
+                if (coveredByImport.contains(topLevel) || declaredTypes.contains(topLevel)) {
+                    continue;
+                }
+                resolveReference(sourcePath, pkg, topLevel, DependencyEdgeType.SAME_PACKAGE,
+                        name, typeIndex, workspace, related, edges, diagnostics, maxFiles, false);
             }
         }
 
         return new Resolution(related, List.copyOf(edges), diagnostics);
     }
 
-    private void resolveTarget(String sourcePath, String targetPkg, String type,
-                               DependencyEdgeType relation, Map<String, List<String>> typeIndex,
-                               SourceWorkspace workspace, List<RelatedFile> related,
-                               Set<DependencyEdge> edges, List<String> diagnostics, int maxFiles) {
-        List<String> hits = typeIndex.getOrDefault(key(targetPkg, type), List.of());
+    private void resolveReference(String sourcePath, String targetPkg, String topLevelType,
+                                  DependencyEdgeType relation, String rawSymbol,
+                                  Map<String, List<String>> typeIndex, SourceWorkspace workspace,
+                                  List<RelatedFile> related, Set<DependencyEdge> edges,
+                                  List<String> diagnostics, int maxFiles, boolean reportUnresolved) {
+        List<String> hits = typeIndex.getOrDefault(key(targetPkg, topLevelType), List.of());
         if (hits.size() == 1) {
             String target = hits.get(0);
             if (target.equals(sourcePath)) {
                 return; // never self-reference
             }
+            boolean alreadyAdded = related.stream().anyMatch(r -> r.filePath().equals(target));
+            if (alreadyAdded) {
+                return; // dedupe before the max-files limit so an already-resolved file is not a "limit reached"
+            }
             if (related.size() >= maxFiles) {
                 diagnostics.add("Related file limit (" + maxFiles + ") reached while resolving '"
-                        + type + "' in " + sourcePath);
+                        + rawSymbol + "' in " + sourcePath);
                 return;
             }
             edges.add(new DependencyEdge(sourcePath, target, relation));
-            boolean alreadyAdded = related.stream().anyMatch(r -> r.filePath().equals(target));
-            if (!alreadyAdded) {
-                related.add(readRelated(target, workspace, relation));
-            }
+            related.add(readRelated(target, workspace, relation));
         } else if (hits.size() > 1) {
-            diagnostics.add("Ambiguous reference '" + type + "' in " + sourcePath
+            diagnostics.add("Ambiguous reference '" + rawSymbol + "' in " + sourcePath
                     + " resolves to multiple workspace files: " + hits);
+        } else if (reportUnresolved) {
+            diagnostics.add("Reference '" + rawSymbol + "' in " + sourcePath
+                    + " not resolved from workspace");
         }
-        // zero hits -> external dependency, not a workspace reference
+        // Unresolved type usages (e.g. String, java.util.List) are external and stay silent.
     }
 
     private Map<String, List<String>> buildTypeIndex(SourceWorkspace workspace) {
@@ -192,13 +204,37 @@ public class RelatedFileResolver {
         return file.changeType() == ChangeType.DELETED ? file.oldContent() : file.newContent();
     }
 
+    /**
+     * Splits an import into its package and top-level type. The first segment
+     * starting with an uppercase letter is treated as the top-level type (the Java
+     * convention); a fully lower-case import falls back to the last segment.
+     */
+    private static ImportRef parseImport(String imp) {
+        String[] parts = imp.split("\\.");
+        for (int i = 0; i < parts.length; i++) {
+            if (!parts[i].isEmpty() && Character.isUpperCase(parts[i].charAt(0))) {
+                return new ImportRef(String.join(".", Arrays.copyOfRange(parts, 0, i)), parts[i]);
+            }
+        }
+        return new ImportRef(
+                String.join(".", Arrays.copyOfRange(parts, 0, parts.length - 1)),
+                parts[parts.length - 1]);
+    }
+
+    private static String topLevelSegment(String name) {
+        int dot = name.indexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
     private static String key(String pkg, String type) {
         return pkg + "#" + type;
     }
 
+    private record ImportRef(String packageName, String topLevelType) {}
+
     /**
      * Result of reference resolution: related files, their dependency edges, and
-     * diagnostics for ambiguous or limit-hit references.
+     * diagnostics for unresolved, ambiguous, wildcard, static, or limit-hit references.
      */
     public record Resolution(
             List<RelatedFile> relatedFiles,

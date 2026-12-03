@@ -67,9 +67,10 @@ public class ContextWindowBuilder {
                 anchorStart = block.newStartLine();
                 anchorEnd = block.newStartLine() + block.newLines() - 1;
             } else {
-                // Pure-deletion hunk inside a modified/renamed file has no new lines.
-                anchorStart = block.oldStartLine();
-                anchorEnd = block.oldStartLine() + block.oldLines() - 1;
+                // Pure-deletion hunk in a modified/renamed file has no new lines;
+                // anchor the zero-width deletion point in the new-file line space.
+                anchorStart = block.newStartLine();
+                anchorEnd = block.newStartLine();
             }
 
             int start = Math.max(anchorStart - before, 1);
@@ -80,7 +81,8 @@ public class ContextWindowBuilder {
             for (int i = start; i <= end; i++) {
                 lines.add(fileLines.get(i - 1));
             }
-            windows.add(new ContextWindow(windowPath, start, end, lines, clamped || oversized));
+            windows.add(new ContextWindow(windowPath, start, end, lines,
+                    clamped || oversized || file.truncated()));
         }
 
         return windows;

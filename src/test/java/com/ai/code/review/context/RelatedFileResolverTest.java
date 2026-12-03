@@ -111,6 +111,90 @@ class RelatedFileResolverTest {
                 "expected a limit diagnostic, got: " + resolution.diagnostics());
     }
 
+    @Test
+    void reportsZeroHitImport() throws IOException {
+        write("a/Service.java",
+                "package a;\nimport com.example.Missing;\npublic class Service {}\n");
+
+        SourceWorkspace workspace = workspace("a/Service.java");
+        ChangedFile service = changed("a/Service.java",
+                "package a;\nimport com.example.Missing;\npublic class Service {}\n");
+
+        RelatedFileResolver.Resolution resolution = resolver.resolve(context(workspace, service), 20);
+
+        assertTrue(resolution.diagnostics().stream().anyMatch(d ->
+                        d.contains("com.example.Missing") && d.contains("not resolved from workspace")),
+                "expected a zero-hit import diagnostic, got: " + resolution.diagnostics());
+    }
+
+    @Test
+    void reportsWildcardImport() throws IOException {
+        write("a/Service.java",
+                "package a;\nimport java.util.*;\npublic class Service { List<String> x; }\n");
+
+        SourceWorkspace workspace = workspace("a/Service.java");
+        ChangedFile service = changed("a/Service.java",
+                "package a;\nimport java.util.*;\npublic class Service { List<String> x; }\n");
+
+        RelatedFileResolver.Resolution resolution = resolver.resolve(context(workspace, service), 20);
+
+        assertTrue(resolution.diagnostics().stream().anyMatch(d ->
+                        d.contains("wildcard import 'java.util.*'")),
+                "expected a wildcard import diagnostic, got: " + resolution.diagnostics());
+    }
+
+    @Test
+    void reportsStaticImport() throws IOException {
+        write("a/Service.java",
+                "package a;\nimport static java.util.Collections.emptyList;\npublic class Service {}\n");
+
+        SourceWorkspace workspace = workspace("a/Service.java");
+        ChangedFile service = changed("a/Service.java",
+                "package a;\nimport static java.util.Collections.emptyList;\npublic class Service {}\n");
+
+        RelatedFileResolver.Resolution resolution = resolver.resolve(context(workspace, service), 20);
+
+        assertTrue(resolution.diagnostics().stream().anyMatch(d ->
+                        d.contains("static import 'static java.util.Collections.emptyList'")),
+                "expected a static import diagnostic, got: " + resolution.diagnostics());
+    }
+
+    @Test
+    void reportsNestedReference() throws IOException {
+        write("a/Service.java",
+                "package a;\nimport a.Missing.Inner;\npublic class Service { Inner inner; }\n");
+
+        SourceWorkspace workspace = workspace("a/Service.java");
+        ChangedFile service = changed("a/Service.java",
+                "package a;\nimport a.Missing.Inner;\npublic class Service { Inner inner; }\n");
+
+        RelatedFileResolver.Resolution resolution = resolver.resolve(context(workspace, service), 20);
+
+        assertTrue(resolution.diagnostics().stream().anyMatch(d ->
+                        d.contains("a.Missing.Inner") && d.contains("not resolved from workspace")),
+                "expected a nested reference diagnostic, got: " + resolution.diagnostics());
+    }
+
+    @Test
+    void resolvesNestedReferenceToTopLevelFile() throws IOException {
+        write("module-a/src/main/java/a/Outer.java",
+                "package a;\npublic class Outer { public static class Inner {} }\n");
+        write("module-a/src/main/java/a/Service.java",
+                "package a;\npublic class Service { Outer.Inner inner; }\n");
+
+        SourceWorkspace workspace = workspace("module-a/src/main/java/a/Outer.java",
+                "module-a/src/main/java/a/Service.java");
+        ChangedFile service = changed("module-a/src/main/java/a/Service.java",
+                "package a;\npublic class Service { Outer.Inner inner; }\n");
+
+        RelatedFileResolver.Resolution resolution = resolver.resolve(context(workspace, service), 20);
+
+        assertEquals(1, resolution.relatedFiles().size());
+        assertEquals("module-a/src/main/java/a/Outer.java", resolution.relatedFiles().get(0).filePath());
+        assertEquals(DependencyEdgeType.SAME_PACKAGE, resolution.edges().iterator().next().type());
+        assertEquals("module-a/src/main/java/a/Outer.java", resolution.edges().iterator().next().target());
+    }
+
     private SourceWorkspace workspace(String... files) {
         return new SourceWorkspace(root, "source-sha", "target-sha",
                 com.ai.code.review.contract.BuildSystem.MAVEN, List.of(files));
@@ -123,7 +207,7 @@ class RelatedFileResolverTest {
     }
 
     private ChangedFile changed(String path, String content) {
-        return new ChangedFile(path, path, ChangeType.MODIFIED, 0, 0, "", null, content);
+        return new ChangedFile(path, path, ChangeType.MODIFIED, 0, 0, "", null, content, false);
     }
 
     private void write(String relativePath, String content) throws IOException {

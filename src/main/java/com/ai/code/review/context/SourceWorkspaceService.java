@@ -115,40 +115,39 @@ public class SourceWorkspaceService {
     }
 
     private ChangedFile fillContent(ReviewTask task, ChangedFile file, Path workspaceRoot) {
-        String oldContent = null;
-        String newContent = null;
+        LoadedContent old = LoadedContent.EMPTY;
+        LoadedContent latest = LoadedContent.EMPTY;
         switch (file.changeType()) {
-            case ADDED -> newContent = readWorkspaceFile(workspaceRoot, file.newPath());
+            case ADDED -> latest = readWorkspaceFile(workspaceRoot, file.newPath());
             case MODIFIED, RENAMED -> {
-                oldContent = readTargetFile(task, file.oldPath());
-                newContent = readWorkspaceFile(workspaceRoot, file.newPath());
+                old = readTargetFile(task, file.oldPath());
+                latest = readWorkspaceFile(workspaceRoot, file.newPath());
             }
-            case DELETED -> oldContent = readTargetFile(task, file.oldPath());
+            case DELETED -> old = readTargetFile(task, file.oldPath());
         }
         return new ChangedFile(
                 file.oldPath(), file.newPath(), file.changeType(),
                 file.additions(), file.deletions(), file.diffContent(),
-                oldContent, newContent);
+                old.content, latest.content, old.truncated || latest.truncated);
     }
 
-    private String readWorkspaceFile(Path workspaceRoot, String filePath) {
+    private LoadedContent readWorkspaceFile(Path workspaceRoot, String filePath) {
         Path file = resolveInside(workspaceRoot, filePath);
         if (file == null || !Files.isRegularFile(file)) {
-            return null;
+            return LoadedContent.EMPTY;
         }
         try {
-            enforceFileByteLimit(Files.size(file), filePath);
-            return Files.readString(file, StandardCharsets.UTF_8);
+            return truncateToLimit(Files.readAllBytes(file));
         } catch (IOException e) {
             throw new IllegalStateException(
                     "Failed to read workspace file " + filePath + ": " + e.getMessage(), e);
         }
     }
 
-    private String readTargetFile(ReviewTask task, String filePath) {
+    private LoadedContent readTargetFile(ReviewTask task, String filePath) {
         if (task.targetSha() == null || filePath == null || filePath.isBlank()
                 || DEV_NULL.equals(filePath)) {
-            return null;
+            return LoadedContent.EMPTY;
         }
         String content;
         try {
@@ -156,20 +155,35 @@ public class SourceWorkspaceService {
         } catch (RuntimeException e) {
             log.warn("Failed to read old content for {} at {}: {}",
                     filePath, task.targetSha(), e.getMessage());
-            return null;
+            return LoadedContent.EMPTY;
         }
         if (content == null) {
-            return null;
+            return LoadedContent.EMPTY;
         }
-        enforceFileByteLimit(content.getBytes(StandardCharsets.UTF_8).length, filePath);
-        return content;
+        return truncateToLimit(content.getBytes(StandardCharsets.UTF_8));
     }
 
-    private void enforceFileByteLimit(long bytes, String filePath) {
-        if (bytes > limits.maxFileBytes()) {
-            throw new IllegalStateException(
-                    "File " + filePath + " exceeds " + limits.maxFileBytes() + " bytes: " + bytes);
+    /**
+     * Truncates oversized content to {@link ReviewLimits#maxFileBytes()} on a line
+     * boundary. Archive and file-count limits still fail hard in
+     * {@link #createWorkspace(ReviewTask)}; only changed-file content is truncated
+     * so one oversized file cannot drop the whole review context.
+     */
+    private LoadedContent truncateToLimit(byte[] bytes) {
+        if (bytes.length <= limits.maxFileBytes()) {
+            return new LoadedContent(new String(bytes, StandardCharsets.UTF_8), false);
         }
+        int limit = (int) Math.min(limits.maxFileBytes(), (long) Integer.MAX_VALUE);
+        String slice = new String(bytes, 0, limit, StandardCharsets.UTF_8);
+        int lastNewline = slice.lastIndexOf('\n');
+        String truncated = lastNewline >= 0 ? slice.substring(0, lastNewline + 1) : slice;
+        // shortcut: a first line longer than the whole budget keeps the raw byte slice,
+        // which may split a multi-byte UTF-8 char; acceptable for review context.
+        return new LoadedContent(truncated, true);
+    }
+
+    private record LoadedContent(String content, boolean truncated) {
+        private static final LoadedContent EMPTY = new LoadedContent(null, false);
     }
 
     private Path resolveInside(Path root, String filePath) {

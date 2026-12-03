@@ -90,7 +90,7 @@ class ContextBuilderTest {
         String helperPath = "module-a/src/main/java/a/Helper.java";
         ChangedFile client = new ChangedFile(
                 clientPath, clientPath, ChangeType.MODIFIED, 1, 1,
-                "@@ -1,1 +1,1 @@\n import a.Helper;\n", null, null);
+                "@@ -1,1 +1,1 @@\n import a.Helper;\n", null, null, false);
         stubFiles(List.of(client));
         when(scmClient.downloadArchive("123", "source-sha"))
                 .thenReturn(archive("multi-module-maven"));
@@ -111,7 +111,7 @@ class ContextBuilderTest {
         String servicePath = "module-a/src/main/java/a/Service.java";
         ChangedFile service = new ChangedFile(
                 servicePath, servicePath, ChangeType.MODIFIED, 0, 0,
-                "@@ -1,1 +1,1 @@\n package a;\n", null, null);
+                "@@ -1,1 +1,1 @@\n package a;\n", null, null, false);
         stubFiles(List.of(service));
         when(scmClient.downloadArchive("123", "source-sha"))
                 .thenReturn(archive("ambiguous-maven"));
@@ -130,7 +130,7 @@ class ContextBuilderTest {
         String brokenPath = "src/main/java/Broken.java";
         ChangedFile broken = new ChangedFile(
                 brokenPath, brokenPath, ChangeType.MODIFIED, 1, 0,
-                "@@ -1,1 +1,1 @@\n this is not valid java\n", null, null);
+                "@@ -1,1 +1,1 @@\n this is not valid java\n", null, null, false);
         stubFiles(List.of(broken));
         when(scmClient.downloadArchive("123", "source-sha"))
                 .thenReturn(archive("broken-maven"));
@@ -145,11 +145,35 @@ class ContextBuilderTest {
     }
 
     @Test
+    void buildKeepsOversizedFileWithWindowAndDiagnostic() throws IOException {
+        String bigPath = "src/main/java/Big.java";
+        ChangedFile big = new ChangedFile(
+                bigPath, bigPath, ChangeType.MODIFIED, 0, 0,
+                "@@ -1,1 +1,1 @@\n line1\n", null, null, false);
+        stubFiles(List.of(big));
+        when(scmClient.downloadArchive("123", "source-sha"))
+                .thenReturn(archive("big-maven"));
+        ReviewLimits limits = limits(64L * 1024 * 1024, 10_000, 12, 10, 10, 20, 500, 2000);
+
+        CodeContext context = builder(limits).build(task());
+
+        ChangedFile changed = context.changedFiles().get(0);
+        assertTrue(changed.truncated(), "oversized changed file must be marked truncated");
+        assertEquals("line1\nline2\n", changed.newContent());
+        assertNotNull(context.sourceWorkspace(), "workspace must be kept for a truncated file");
+        assertFalse(context.contextWindows().isEmpty(), "expected a window over truncated content");
+        assertTrue(context.contextWindows().get(0).truncated(),
+                "window over truncated content must be marked truncated");
+        assertTrue(context.diagnostics().stream().anyMatch(d -> d.contains("content truncated for " + bigPath)),
+                "expected a truncation diagnostic, got: " + context.diagnostics());
+    }
+
+    @Test
     void buildBoundsGraphNodes() {
         List<ChangedFile> three = List.of(
-                new ChangedFile("a/A.java", "a/A.java", ChangeType.MODIFIED, 0, 0, "", null, null),
-                new ChangedFile("b/B.java", "b/B.java", ChangeType.MODIFIED, 0, 0, "", null, null),
-                new ChangedFile("c/C.java", "c/C.java", ChangeType.MODIFIED, 0, 0, "", null, null));
+                new ChangedFile("a/A.java", "a/A.java", ChangeType.MODIFIED, 0, 0, "", null, null, false),
+                new ChangedFile("b/B.java", "b/B.java", ChangeType.MODIFIED, 0, 0, "", null, null, false),
+                new ChangedFile("c/C.java", "c/C.java", ChangeType.MODIFIED, 0, 0, "", null, null, false));
         stubFiles(three);
         // No archive stubbed: workspace build fails gracefully and still yields changed-file nodes.
         ReviewLimits limits = limits(64L * 1024 * 1024, 10_000, 2L * 1024 * 1024,
@@ -184,7 +208,7 @@ class ContextBuilderTest {
         String newPath = "src/main/java/a/New.java";
         ChangedFile renamed = new ChangedFile(
                 oldPath, newPath, ChangeType.RENAMED, 1, 1,
-                "@@ -1,1 +1,1 @@\n package a;\n", null, null);
+                "@@ -1,1 +1,1 @@\n package a;\n", null, null, false);
         stubFiles(List.of(renamed));
         when(scmClient.downloadArchive("123", "source-sha"))
                 .thenReturn(archive("rename-maven"));
@@ -216,7 +240,7 @@ class ContextBuilderTest {
                      }
                  }
                 """;
-        return new ChangedFile(path, path, ChangeType.MODIFIED, 1, 1, diff, null, null);
+        return new ChangedFile(path, path, ChangeType.MODIFIED, 1, 1, diff, null, null, false);
     }
 
     private void stubFiles(List<ChangedFile> files) {

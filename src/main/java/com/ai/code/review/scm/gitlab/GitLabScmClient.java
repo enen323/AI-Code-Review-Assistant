@@ -278,7 +278,8 @@ public class GitLabScmClient implements ScmClient {
                 counts[1],
                 diffContent,
                 null,
-                null
+                null,
+                false
         );
     }
 

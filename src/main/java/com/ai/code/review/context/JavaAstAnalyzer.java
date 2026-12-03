@@ -80,16 +80,16 @@ public class JavaAstAnalyzer {
     }
 
     /**
-     * Collects simple type names used as {@code ClassOrInterfaceType} references
-     * (fields, locals, parameters, return types, {@code new} expressions, generic
-     * arguments). Qualified names are ignored so only same-package simple names
-     * remain as resolution candidates.
+     * Collects type names used as {@code ClassOrInterfaceType} references (fields,
+     * locals, parameters, return types, {@code new} expressions, generic arguments),
+     * both simple ({@code Helper}) and qualified ({@code Outer.Inner}). The resolver
+     * maps each name to its top-level type segment.
      */
-    Set<String> usedSimpleTypes(CompilationUnit unit) {
+    Set<String> usedTypeNames(CompilationUnit unit) {
         Set<String> names = new LinkedHashSet<>();
         for (ClassOrInterfaceType type : unit.findAll(ClassOrInterfaceType.class)) {
-            String name = type.getNameAsString();
-            if (name != null && !name.isBlank() && !name.contains(".")) {
+            String name = type.getNameWithScope();
+            if (name != null && !name.isBlank()) {
                 names.add(name);
             }
         }

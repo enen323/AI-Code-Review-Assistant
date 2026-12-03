@@ -14,7 +14,8 @@ public record ChangedFile(
     int deletions,
     String diffContent,
     String oldContent,
-    String newContent
+    String newContent,
+    boolean truncated
 ) {
     /** Temporary compatibility accessor; removed in Task 5 after callers migrate. */
     public String filePath() {
@@ -23,6 +24,6 @@ public record ChangedFile(
 
     /** Temporary compatibility constructor; removed in Task 5 after callers migrate. */
     public ChangedFile(String filePath, ChangeType changeType, int additions, int deletions, String diffContent) {
-        this(filePath, filePath, changeType, additions, deletions, diffContent, null, null);
+        this(filePath, filePath, changeType, additions, deletions, diffContent, null, null, false);
     }
 }
