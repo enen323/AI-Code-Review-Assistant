@@ -21,14 +21,14 @@ public class ContextBuilder {
     private static final Logger log = LoggerFactory.getLogger(ContextBuilder.class);
 
     private final GitDiffParser diffParser;
-    private final GitHubClient gitHubClient;
+    private final ScmClient scmClient;
 
     private static final Pattern IMPORT_PATTERN =
             Pattern.compile("^[+-]?import\\s+(?:static\\s+)?([a-zA-Z0-9_.]+)\\s*;\\s*$", Pattern.MULTILINE);
 
-    public ContextBuilder(GitDiffParser diffParser, GitHubClient gitHubClient) {
+    public ContextBuilder(GitDiffParser diffParser, ScmClient scmClient) {
         this.diffParser = diffParser;
-        this.gitHubClient = gitHubClient;
+        this.scmClient = scmClient;
     }
 
     /**
@@ -38,31 +38,27 @@ public class ContextBuilder {
      * @return the built CodeContext
      */
     public CodeContext build(ReviewTask task) {
-        String diffContent;
-        if (task.diffUrl() == null || task.diffUrl().isBlank()) {
-            log.warn("Empty diff URL for task {}, cannot fetch diff. Check GITHUB_API_TOKEN.", task.prId());
-            diffContent = "";
-        } else {
-            try {
-                diffContent = gitHubClient.fetchDiff(task.diffUrl());
-            } catch (Exception e) {
-                log.warn("Failed to fetch diff for task {} from URL {}: {}",
-                        task.prId(), task.diffUrl(), e.getMessage());
-                diffContent = "";
+        List<ChangedFile> changedFiles;
+        List<DiffBlock> diffBlocks = new ArrayList<>();
+        try {
+            changedFiles = scmClient.getMergeRequestFiles(
+                    task.repositoryId(), task.mergeRequestId(), task.sourceSha(), task.targetSha());
+            for (ChangedFile file : changedFiles) {
+                diffBlocks.addAll(diffParser.parseDiff(file.newPath(), file.diffContent()));
             }
+        } catch (Exception e) {
+            log.warn("Failed to fetch changed files for task {}: {}", task.prId(), e.getMessage());
+            changedFiles = List.of();
         }
 
-        if (diffContent.isEmpty()) {
-            log.warn("Empty diff content for task {}. Review will have no file context.", task.prId());
+        if (changedFiles.isEmpty()) {
+            log.warn("No changed files for task {}. Review will have no file context.", task.prId());
         }
-
-        // Parse diff into files and blocks
-        DiffParserResult parsed = parseDiffContent(task.prId(), diffContent);
 
         return new CodeContext(
                 task.prId(),
-                parsed.changedFiles,
-                parsed.diffBlocks,
+                changedFiles,
+                diffBlocks,
                 null,   // contextWindows — populated in Task 5
                 null,   // relatedFiles — populated in Task 5
                 null,   // dependencyGraph — populated in Task 5

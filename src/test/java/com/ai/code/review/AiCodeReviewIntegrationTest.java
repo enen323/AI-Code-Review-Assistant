@@ -1,47 +1,55 @@
 package com.ai.code.review;
 
-import com.ai.code.review.contract.ReviewAgent;
 import com.ai.code.review.aggregation.ResultAggregator;
 import com.ai.code.review.context.ContextBuilder;
-import com.ai.code.review.context.GitHubClient;
-import com.ai.code.review.trigger.GitHubWebhookPayload;
+import com.ai.code.review.contract.AggregatedReport;
+import com.ai.code.review.contract.ChangeType;
+import com.ai.code.review.contract.ChangedFile;
+import com.ai.code.review.contract.CodeContext;
+import com.ai.code.review.contract.CommentPublisher;
+import com.ai.code.review.contract.ReviewAgent;
+import com.ai.code.review.contract.ReviewResult;
+import com.ai.code.review.contract.ReviewTask;
+import com.ai.code.review.contract.ReviewTaskEvent;
+import com.ai.code.review.contract.ScmClient;
+import com.ai.code.review.contract.TriggerEvent;
 import com.ai.code.review.memory.MemoryService;
-import com.ai.code.review.contract.*;
 import com.ai.code.review.orchestration.OrchestratorAgent;
-import com.ai.code.review.report.PRCommentPublisher;
+import com.ai.code.review.orchestration.ReviewTaskEventListener;
 import com.ai.code.review.report.ReportGenerator;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.util.AopTestUtils;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Consumer;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Integration test for the AI Code Review Assistant.
  *
  * Verifies the full pipeline end-to-end with mocked external dependencies.
- * Tests WebhookController request handling, ContextBuilder diff parsing,
- * OrchestratorAgent multi-agent dispatch, ResultAggregator dedup/sorting,
- * and ReportGenerator markdown generation.
+ * Tests the GitLab-driven ContextBuilder diff parsing, OrchestratorAgent
+ * multi-agent dispatch, ResultAggregator dedup/sorting, ReportGenerator
+ * markdown generation, and CommentPublisher publication.
  *
  * Database and external API dependencies are mocked to allow standalone
  * execution without PostgreSQL or network access.
@@ -53,15 +61,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         + "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration,"
         + "org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration",
     "spring.ai.openai.base-url=http://localhost:8080",
-    "spring.ai.openai.api-key=test-key",
-    "github.api.token=test-token",
-    "github.api.webhook.secret=test-secret"
+    "spring.ai.openai.api-key=test-key"
 })
-@AutoConfigureMockMvc
 class AiCodeReviewIntegrationTest {
-
-    @Autowired
-    private MockMvc mockMvc;
 
     @Autowired
     private ContextBuilder contextBuilder;
@@ -78,8 +80,11 @@ class AiCodeReviewIntegrationTest {
     @Autowired
     private ReportGenerator reportGenerator;
 
+    @Autowired
+    private ReviewTaskEventListener listener;
+
     @MockBean
-    private GitHubClient gitHubClient;
+    private ScmClient scmClient;
 
     @MockBean
     private ChatClient chatClient;
@@ -88,16 +93,13 @@ class AiCodeReviewIntegrationTest {
     private MemoryService memoryService;
 
     @MockBean
-    private PRCommentPublisher prCommentPublisher;
+    private CommentPublisher commentPublisher;
 
     private ChatClient.ChatClientRequestSpec requestSpec;
     private ChatClient.CallResponseSpec callSpec;
     private ChatClient.PromptSystemSpec systemSpec;
     private ChatClient.PromptUserSpec userSpec;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
-    private static final String TEST_SECRET = "test-secret";
     private static final String SAMPLE_DIFF = """
             diff --git a/src/main/java/com/example/App.java b/src/main/java/com/example/App.java
             new file mode 100644
@@ -171,134 +173,29 @@ class AiCodeReviewIntegrationTest {
     }
 
     // -----------------------------------------------------------------------
-    // Webhook Endpoint Tests
-    // -----------------------------------------------------------------------
-
-    /**
-     * Tests that a valid signed webhook request with PR_OPENED action
-     * is accepted and returns 200 OK.
-     */
-    @Test
-    void testWebhookEndpoint_ValidRequest_Success() throws Exception {
-        String payload = createWebhookPayload("opened");
-        String signature = computeHmac(payload, TEST_SECRET);
-
-        mockMvc.perform(post("/webhook/pr")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Hub-Signature-256", "sha256=" + signature)
-                        .content(payload))
-                .andExpect(status().isOk())
-                .andExpect(content().string("Webhook processed successfully"));
-    }
-
-    /**
-     * Tests that a valid signed webhook request with PR_SYNCHRONIZED action
-     * is accepted and returns 200 OK.
-     */
-    @Test
-    void testWebhookEndpoint_PrSynchronize_Success() throws Exception {
-        String payload = createWebhookPayload("synchronize");
-        String signature = computeHmac(payload, TEST_SECRET);
-
-        mockMvc.perform(post("/webhook/pr")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Hub-Signature-256", "sha256=" + signature)
-                        .content(payload))
-                .andExpect(status().isOk())
-                .andExpect(content().string("Webhook processed successfully"));
-    }
-
-    /**
-     * Tests that a request with an invalid HMAC-SHA256 signature
-     * is rejected with 401 Unauthorized.
-     */
-    @Test
-    void testWebhookEndpoint_InvalidSignature_Returns401() throws Exception {
-        String payload = createWebhookPayload("opened");
-
-        mockMvc.perform(post("/webhook/pr")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Hub-Signature-256", "sha256=invalidhexsignature")
-                        .content(payload))
-                .andExpect(status().isUnauthorized())
-                .andExpect(content().string("Signature mismatch"));
-    }
-
-    /**
-     * Tests that a request with a missing signature header
-     * is rejected with 401 Unauthorized.
-     */
-    @Test
-    void testWebhookEndpoint_MissingSignature_Returns401() throws Exception {
-        String payload = createWebhookPayload("opened");
-
-        mockMvc.perform(post("/webhook/pr")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(payload))
-                .andExpect(status().isUnauthorized())
-                .andExpect(content().string("Signature mismatch"));
-    }
-
-    /**
-     * Tests that an unsupported action in the webhook payload
-     * is rejected with 400 Bad Request.
-     */
-    @Test
-    void testWebhookEndpoint_UnsupportedAction_Returns400() throws Exception {
-        String payload = createWebhookPayload("labeled");
-        String signature = computeHmac(payload, TEST_SECRET);
-
-        mockMvc.perform(post("/webhook/pr")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Hub-Signature-256", "sha256=" + signature)
-                        .content(payload))
-                .andExpect(status().isBadRequest());
-    }
-
-    // -----------------------------------------------------------------------
     // Full Pipeline Integration Test
     // -----------------------------------------------------------------------
 
     /**
      * Tests the full review pipeline from context building through
      * orchestration, aggregation, and report generation.
-     *
-     * Verifies that:
-     * - ContextBuilder correctly parses diff content into CodeContext
-     * - OrchestratorAgent dispatches all available agents
-     * - ResultAggregator deduplicates and sorts results
-     * - ReportGenerator produces valid Markdown output
      */
     @Test
-    void testFullPipelineFromContextToReport() throws Exception {
-        // Arrange
-        when(gitHubClient.fetchDiff(anyString())).thenReturn(SAMPLE_DIFF);
+    void testFullPipelineFromContextToReport() {
+        when(scmClient.getMergeRequestFiles("123", 42, "abc123def456", "main-sha"))
+                .thenReturn(List.of(appChangedFile()));
 
-        ReviewTask task = new ReviewTask(
-                "github",
-                null,
-                "owner/repo",
-                42,
-                "Test PR",
-                "Test description",
-                "feature-branch",
-                "main",
-                "abc123def456",
-                null,
-                TriggerEvent.GITLAB_MR_OPEN,
-                "https://api.github.com/repos/owner/repo/pulls/42"
-        );
+        ReviewTask task = gitlabTask();
 
         // Act 1: Build CodeContext (ContextBuilder + GitDiffParser)
         CodeContext context = contextBuilder.build(task);
 
-        // Verify CodeContext
         assertNotNull(context, "CodeContext should not be null");
-        assertEquals("owner/repo#42", context.prId());
+        assertEquals("group/project#42", context.prId());
         assertFalse(context.changedFiles().isEmpty(),
-                "Changed files should be parsed from diff");
+                "Changed files should be parsed from the SCM client");
         assertFalse(context.diffBlocks().isEmpty(),
-                "Diff blocks should be parsed from diff");
+                "Diff blocks should be parsed from diff content");
 
         ChangedFile changedFile = context.changedFiles().getFirst();
         assertEquals("src/main/java/com/example/App.java", changedFile.filePath());
@@ -325,11 +222,10 @@ class AiCodeReviewIntegrationTest {
         AggregatedReport aggregatedReport = resultAggregator.aggregate(results, task.prId());
 
         assertNotNull(aggregatedReport, "Aggregated report should not be null");
-        assertEquals("owner/repo#42", aggregatedReport.prId());
+        assertEquals("group/project#42", aggregatedReport.prId());
         assertFalse(aggregatedReport.results().isEmpty(),
                 "Aggregated report should contain results");
 
-        // Verify severity counts are populated
         int totalCount = aggregatedReport.criticalCount()
                 + aggregatedReport.majorCount()
                 + aggregatedReport.minorCount();
@@ -353,28 +249,42 @@ class AiCodeReviewIntegrationTest {
     }
 
     /**
-     * Tests that the pipeline handles empty diff content gracefully.
+     * Exercises the listener end-to-end and asserts a finding reaches the
+     * markdown passed to the {@link CommentPublisher}.
      */
     @Test
-    void testPipelineWithEmptyDiff() throws Exception {
-        when(gitHubClient.fetchDiff(anyString())).thenReturn("");
+    void testFindingReachesPublishedMarkdown() {
+        when(scmClient.getMergeRequestFiles("123", 42, "abc123def456", "main-sha"))
+                .thenReturn(List.of(appChangedFile()));
+
+        ReviewTaskEventListener target = AopTestUtils.getTargetObject(listener);
+        target.handleReviewTaskEvent(new ReviewTaskEvent(gitlabTask()));
+
+        ArgumentCaptor<AggregatedReport> reportCaptor = ArgumentCaptor.forClass(AggregatedReport.class);
+        ArgumentCaptor<String> markdownCaptor = ArgumentCaptor.forClass(String.class);
+        verify(commentPublisher, times(1)).publish(
+                eq(gitlabTask()), reportCaptor.capture(), markdownCaptor.capture());
+
+        assertFalse(reportCaptor.getValue().results().isEmpty(),
+                "Published report should contain at least one finding");
+        assertTrue(markdownCaptor.getValue().contains("src/main/java/com/example/App.java"),
+                "Published markdown should contain the reviewed file path");
+    }
+
+    /**
+     * Tests that the pipeline handles an empty changed-file list gracefully.
+     */
+    @Test
+    void testPipelineWithEmptyDiff() {
+        when(scmClient.getMergeRequestFiles("123", 99, "sha", "main-sha"))
+                .thenReturn(List.of());
 
         ReviewTask task = new ReviewTask(
-                "github",
-                null,
-                "owner/repo",
-                99,
-                "Empty PR",
-                "",
-                "feature",
-                "main",
-                "sha",
-                null,
-                TriggerEvent.GITLAB_MR_OPEN,
-                "https://api.github.com/repos/owner/repo/pulls/99"
-        );
+                "gitlab", "123", "group/project", 99,
+                "Empty MR", "", "feature", "main",
+                "sha", "main-sha", TriggerEvent.GITLAB_MR_OPEN);
 
-        // Build context with empty diff
+        // Build context with no changed files
         CodeContext context = contextBuilder.build(task);
         assertNotNull(context);
         assertTrue(context.changedFiles().isEmpty(),
@@ -383,7 +293,6 @@ class AiCodeReviewIntegrationTest {
         // Orchestrate with empty context
         List<ReviewResult> results = orchestrator.orchestrate(context, agents);
         assertNotNull(results);
-        // Agents may still produce "no issues found" results
 
         // Aggregate
         AggregatedReport report = resultAggregator.aggregate(results, task.prId());
@@ -433,34 +342,19 @@ class AiCodeReviewIntegrationTest {
     // Helper Methods
     // -----------------------------------------------------------------------
 
-    /**
-     * Creates a sample GitHub webhook JSON payload.
-     */
-    private String createWebhookPayload(String action) throws Exception {
-        return objectMapper.writeValueAsString(
-                new GitHubWebhookPayload(
-                        action,
-                        new GitHubWebhookPayload.PullRequest(
-                                "Test PR",
-                                "This is a test PR description",
-                                new GitHubWebhookPayload.GitRef("feature-branch", "abc123def456"),
-                                new GitHubWebhookPayload.GitRef("main", "789012ghi345"),
-                                "https://api.github.com/repos/owner/repo/pulls/42"
-                        ),
-                        new GitHubWebhookPayload.Repository("owner/repo"),
-                        42
-                )
-        );
+    private ReviewTask gitlabTask() {
+        return new ReviewTask(
+                "gitlab", "123", "group/project", 42,
+                "Test MR", "Test description", "feature-branch", "main",
+                "abc123def456", "main-sha", TriggerEvent.GITLAB_MR_OPEN);
     }
 
-    /**
-     * Computes HMAC-SHA256 hex digest for webhook signature testing.
-     */
-    private String computeHmac(String payload, String secret) throws Exception {
-        Mac mac = Mac.getInstance("HmacSHA256");
-        SecretKeySpec keySpec = new SecretKeySpec(secret.getBytes(), "HmacSHA256");
-        mac.init(keySpec);
-        byte[] hmacBytes = mac.doFinal(payload.getBytes());
-        return HexFormat.of().formatHex(hmacBytes);
+    private ChangedFile appChangedFile() {
+        return new ChangedFile(
+                "src/main/java/com/example/App.java",
+                ChangeType.ADDED,
+                20,
+                0,
+                SAMPLE_DIFF);
     }
 }

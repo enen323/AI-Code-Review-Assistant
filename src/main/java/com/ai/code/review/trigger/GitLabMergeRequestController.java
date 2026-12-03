@@ -107,8 +107,7 @@ public class GitLabMergeRequestController {
                 orEmpty(attributes.targetBranch()),
                 resolveSourceSha(payload),
                 null,
-                triggerEvent,
-                null
+                triggerEvent
         );
     }
 

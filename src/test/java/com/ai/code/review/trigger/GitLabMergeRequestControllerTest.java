@@ -99,7 +99,6 @@ class GitLabMergeRequestControllerTest {
         assertEquals("top-sha", task.sourceSha());
         assertNull(task.targetSha());
         assertEquals(TriggerEvent.GITLAB_MR_OPEN, task.triggerEvent());
-        assertNull(task.diffUrl());
     }
 
     @Test

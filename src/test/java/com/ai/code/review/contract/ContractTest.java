@@ -22,8 +22,7 @@ class ContractTest {
                 "gitlab", "123", "group/project", 42,
                 "Title", "Description", "feature/x", "main",
                 "source-sha", "target-sha",
-                TriggerEvent.GITLAB_MR_OPEN,
-                "https://example.invalid/diff"
+                TriggerEvent.GITLAB_MR_OPEN
         );
         assertEquals("group/project#42", task.prId());
         assertEquals("group/project", task.repositoryPath());

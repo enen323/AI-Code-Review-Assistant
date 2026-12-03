@@ -6,15 +6,14 @@ import com.ai.code.review.context.ContextBuilder;
 import com.ai.code.review.memory.FalsePositiveFilter;
 import com.ai.code.review.contract.AggregatedReport;
 import com.ai.code.review.contract.CodeContext;
+import com.ai.code.review.contract.CommentPublisher;
 import com.ai.code.review.contract.ReviewResult;
 import com.ai.code.review.contract.ReviewTask;
-import com.ai.code.review.report.PRCommentPublisher;
 import com.ai.code.review.report.ReportGenerator;
 import com.ai.code.review.contract.TriggerEvent;
 import com.ai.code.review.contract.ReviewTaskEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
@@ -36,26 +35,23 @@ public class ReviewTaskEventListener {
     private final List<ReviewAgent> agents;
     private final ResultAggregator resultAggregator;
     private final ReportGenerator reportGenerator;
-    private final PRCommentPublisher prCommentPublisher;
+    private final CommentPublisher commentPublisher;
     private final FalsePositiveFilter falsePositiveFilter;
-    private final String gitHubToken;
 
     public ReviewTaskEventListener(ContextBuilder contextBuilder,
                                    OrchestratorAgent orchestrator,
                                    List<ReviewAgent> agents,
                                    ResultAggregator resultAggregator,
                                    ReportGenerator reportGenerator,
-                                   PRCommentPublisher prCommentPublisher,
-                                   FalsePositiveFilter falsePositiveFilter,
-                                   @Value("${github.api.token}") String gitHubToken) {
+                                   CommentPublisher commentPublisher,
+                                   FalsePositiveFilter falsePositiveFilter) {
         this.contextBuilder = contextBuilder;
         this.orchestrator = orchestrator;
         this.agents = agents;
         this.resultAggregator = resultAggregator;
         this.reportGenerator = reportGenerator;
-        this.prCommentPublisher = prCommentPublisher;
+        this.commentPublisher = commentPublisher;
         this.falsePositiveFilter = falsePositiveFilter;
-        this.gitHubToken = gitHubToken;
     }
 
     @EventListener
@@ -100,16 +96,8 @@ public class ReviewTaskEventListener {
             if (task.mergeRequestId() == 0) {
                 // Push events carry no MR id; save the report locally.
                 savePushReport(task, markdownReport);
-            } else if (gitHubToken != null && !gitHubToken.isBlank()) {
-                prCommentPublisher.publishReview(
-                        task.repositoryPath(),
-                        task.mergeRequestId(),
-                        aggregatedReport,
-                        gitHubToken
-                );
             } else {
-                log.info("GitHub token not configured; report will not be posted to PR {}/{}",
-                        task.repositoryPath(), task.mergeRequestId());
+                commentPublisher.publish(task, aggregatedReport, markdownReport);
             }
 
         } catch (Exception e) {
