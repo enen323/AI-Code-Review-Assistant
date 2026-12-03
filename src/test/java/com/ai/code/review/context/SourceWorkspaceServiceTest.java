@@ -18,12 +18,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -33,12 +33,12 @@ import static org.mockito.Mockito.when;
 
 /**
  * Tests for {@link SourceWorkspaceService}: isolated workspace creation, content
- * loading, rename/deleted handling, manifest bounds, and cleanup.
+ * enrichment, rename/deleted handling, manifest bounds, limits, and cleanup.
  */
 class SourceWorkspaceServiceTest {
 
     @Test
-    void fullCreateDownloadsExtractsAndLoadsContents() throws Exception {
+    void fullCreateDownloadsExtractsAndEnrichesContents() throws Exception {
         ScmClient scmClient = mock(ScmClient.class);
         byte[] archive = tarGz(
                 dir("repo"),
@@ -53,9 +53,10 @@ class SourceWorkspaceServiceTest {
         ReviewTask task = task();
         ChangedFile app = changed("src/main/java/App.java", "src/main/java/App.java", ChangeType.MODIFIED);
         ChangedFile helper = changed("/dev/null", "src/main/java/Helper.java", ChangeType.ADDED);
-        List<ChangedFile> changedFiles = new ArrayList<>(List.of(app, helper));
+        List<ChangedFile> changedFiles = List.of(app, helper);
 
-        SourceWorkspace workspace = service.createWorkspace(task, changedFiles);
+        SourceWorkspace workspace = service.createWorkspace(task);
+        List<ChangedFile> enriched = service.enrichChangedFiles(task, workspace, changedFiles);
 
         assertEquals(BuildSystem.MAVEN, workspace.buildSystem());
         assertEquals("source-sha", workspace.sourceSha());
@@ -64,15 +65,41 @@ class SourceWorkspaceServiceTest {
         assertEquals(List.of("pom.xml", "src/main/java/App.java", "src/main/java/Helper.java"),
                 workspace.files());
 
-        ChangedFile updatedApp = changedFiles.get(0);
+        ChangedFile updatedApp = enriched.get(0);
         assertEquals("old app", updatedApp.oldContent());
         assertEquals("class App {}", updatedApp.newContent());
 
-        ChangedFile updatedHelper = changedFiles.get(1);
+        ChangedFile updatedHelper = enriched.get(1);
         assertNull(updatedHelper.oldContent());
         assertEquals("class Helper {}", updatedHelper.newContent());
 
         verify(scmClient).downloadArchive("123", "source-sha");
+    }
+
+    @Test
+    void enrichReturnsNewListAndLeavesImmutableInputUntouched() throws Exception {
+        ScmClient scmClient = mock(ScmClient.class);
+        byte[] archive = tarGz(
+                dir("repo"),
+                file("repo/pom.xml", "<project/>"),
+                file("repo/src/main/java/App.java", "class App {}"));
+        when(scmClient.downloadArchive("123", "source-sha")).thenReturn(archive);
+        when(scmClient.getFileContent("123", "target-sha", "src/main/java/App.java"))
+                .thenReturn("old app");
+
+        SourceWorkspaceService service = new SourceWorkspaceService(scmClient, ReviewLimits.defaults());
+        ReviewTask task = task();
+        ChangedFile app = changed("src/main/java/App.java", "src/main/java/App.java", ChangeType.MODIFIED);
+        List<ChangedFile> input = List.of(app);
+
+        SourceWorkspace workspace = service.createWorkspace(task);
+        List<ChangedFile> enriched = service.enrichChangedFiles(task, workspace, input);
+
+        assertNotSame(input, enriched);
+        assertNull(input.get(0).oldContent());
+        assertNull(input.get(0).newContent());
+        assertEquals("old app", enriched.get(0).oldContent());
+        assertEquals("class App {}", enriched.get(0).newContent());
     }
 
     @Test
@@ -87,11 +114,11 @@ class SourceWorkspaceServiceTest {
 
         SourceWorkspaceService service = new SourceWorkspaceService(scmClient, ReviewLimits.defaults());
         ChangedFile deleted = changed("src/main/java/Gone.java", "/dev/null", ChangeType.DELETED);
-        List<ChangedFile> changedFiles = new ArrayList<>(List.of(deleted));
+        ReviewTask task = task();
 
-        service.createWorkspace(task(), changedFiles);
+        SourceWorkspace workspace = service.createWorkspace(task);
+        ChangedFile updated = service.enrichChangedFiles(task, workspace, List.of(deleted)).get(0);
 
-        ChangedFile updated = changedFiles.get(0);
         assertEquals("deleted old content", updated.oldContent());
         assertNull(updated.newContent());
         assertEquals("src/main/java/Gone.java", updated.oldPath());
@@ -112,11 +139,11 @@ class SourceWorkspaceServiceTest {
 
         SourceWorkspaceService service = new SourceWorkspaceService(scmClient, ReviewLimits.defaults());
         ChangedFile renamed = changed("src/main/java/Old.java", "src/main/java/New.java", ChangeType.RENAMED);
-        List<ChangedFile> changedFiles = new ArrayList<>(List.of(renamed));
+        ReviewTask task = task();
 
-        service.createWorkspace(task(), changedFiles);
+        SourceWorkspace workspace = service.createWorkspace(task);
+        ChangedFile updated = service.enrichChangedFiles(task, workspace, List.of(renamed)).get(0);
 
-        ChangedFile updated = changedFiles.get(0);
         assertEquals("src/main/java/Old.java", updated.oldPath());
         assertEquals("src/main/java/New.java", updated.newPath());
         assertEquals("class Old {}", updated.oldContent());
@@ -137,13 +164,14 @@ class SourceWorkspaceServiceTest {
         SourceWorkspaceService service = new SourceWorkspaceService(scmClient, ReviewLimits.defaults());
         ChangedFile empty = changed("src/main/java/Empty.java", "src/main/java/Empty.java", ChangeType.MODIFIED);
         ChangedFile missing = changed("src/main/java/Missing.java", "src/main/java/Missing.java", ChangeType.MODIFIED);
-        List<ChangedFile> changedFiles = new ArrayList<>(List.of(empty, missing));
+        ReviewTask task = task();
 
-        service.createWorkspace(task(), changedFiles);
+        SourceWorkspace workspace = service.createWorkspace(task);
+        List<ChangedFile> enriched = service.enrichChangedFiles(task, workspace, List.of(empty, missing));
 
-        assertEquals("", changedFiles.get(0).newContent());
-        assertNotNull(changedFiles.get(0).newContent());
-        assertNull(changedFiles.get(1).newContent());
+        assertEquals("", enriched.get(0).newContent());
+        assertNotNull(enriched.get(0).newContent());
+        assertNull(enriched.get(1).newContent());
     }
 
     @Test
@@ -158,7 +186,7 @@ class SourceWorkspaceServiceTest {
 
         SourceWorkspaceService service = new SourceWorkspaceService(scmClient, ReviewLimits.defaults());
 
-        SourceWorkspace workspace = service.createWorkspace(task(), new ArrayList<>());
+        SourceWorkspace workspace = service.createWorkspace(task());
 
         assertEquals(List.of("pom.xml", "src/A.java", "src/B.java"), workspace.files());
     }
@@ -177,8 +205,50 @@ class SourceWorkspaceServiceTest {
                 Duration.ofMinutes(10), 4);
         SourceWorkspaceService service = new SourceWorkspaceService(scmClient, limits);
 
+        assertThrows(IllegalStateException.class, () -> service.createWorkspace(task()));
+    }
+
+    @Test
+    void workspaceFileOverLimitFailsExplicitly() throws Exception {
+        ScmClient scmClient = mock(ScmClient.class);
+        byte[] archive = tarGz(
+                dir("repo"),
+                file("repo/pom.xml", "<project/>"),
+                file("repo/src/Big.java", "1234567890"));
+        when(scmClient.downloadArchive("123", "source-sha")).thenReturn(archive);
+
+        ReviewLimits limits = new ReviewLimits(
+                1024 * 1024, 100, 5, 10, 10, 20, 500, 2000,
+                Duration.ofMinutes(10), 4);
+        SourceWorkspaceService service = new SourceWorkspaceService(scmClient, limits);
+        ReviewTask task = task();
+        SourceWorkspace workspace = service.createWorkspace(task);
+        ChangedFile big = changed("src/Big.java", "src/Big.java", ChangeType.ADDED);
+
         assertThrows(IllegalStateException.class,
-                () -> service.createWorkspace(task(), new ArrayList<>()));
+                () -> service.enrichChangedFiles(task, workspace, List.of(big)));
+    }
+
+    @Test
+    void targetShaFileOverLimitFailsExplicitly() throws Exception {
+        ScmClient scmClient = mock(ScmClient.class);
+        byte[] archive = tarGz(
+                dir("repo"),
+                file("repo/pom.xml", "<project/>"));
+        when(scmClient.downloadArchive("123", "source-sha")).thenReturn(archive);
+        when(scmClient.getFileContent("123", "target-sha", "src/Big.java"))
+                .thenReturn("1234567890");
+
+        ReviewLimits limits = new ReviewLimits(
+                1024 * 1024, 100, 5, 10, 10, 20, 500, 2000,
+                Duration.ofMinutes(10), 4);
+        SourceWorkspaceService service = new SourceWorkspaceService(scmClient, limits);
+        ReviewTask task = task();
+        SourceWorkspace workspace = service.createWorkspace(task);
+        ChangedFile big = changed("src/Big.java", "src/Big.java", ChangeType.DELETED);
+
+        assertThrows(IllegalStateException.class,
+                () -> service.enrichChangedFiles(task, workspace, List.of(big)));
     }
 
     @Test
@@ -190,7 +260,7 @@ class SourceWorkspaceServiceTest {
         when(scmClient.downloadArchive("123", "source-sha")).thenReturn(archive);
 
         SourceWorkspaceService service = new SourceWorkspaceService(scmClient, ReviewLimits.defaults());
-        SourceWorkspace workspace = service.createWorkspace(task(), new ArrayList<>());
+        SourceWorkspace workspace = service.createWorkspace(task());
         Path root = workspace.rootPath();
         assertTrue(Files.exists(root));
 

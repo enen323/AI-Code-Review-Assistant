@@ -20,12 +20,14 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /**
- * Creates an isolated source workspace for a review: downloads the source-SHA
- * archive, extracts it safely, detects the Maven root, records a repository-relative
- * file manifest, and fills {@link ChangedFile} old/new content.
+ * Creates an isolated source workspace for a review and enriches changed files
+ * with their old/new content.
  *
- * The {@code changedFiles} list passed in must be mutable; each entry is replaced
- * with a new immutable {@link ChangedFile} carrying the loaded content.
+ * {@link #createWorkspace(ReviewTask)} downloads the source-SHA archive, extracts
+ * it safely, detects the Maven root, and records a repository-relative file
+ * manifest. {@link #enrichChangedFiles(ReviewTask, SourceWorkspace, List)} then
+ * returns a new list of {@link ChangedFile} records carrying loaded content; the
+ * input list is never mutated.
  */
 public class SourceWorkspaceService {
 
@@ -42,7 +44,7 @@ public class SourceWorkspaceService {
         this.limits = limits;
     }
 
-    public SourceWorkspace createWorkspace(ReviewTask task, List<ChangedFile> changedFiles) {
+    public SourceWorkspace createWorkspace(ReviewTask task) {
         Path tempRoot = createTempDir(task);
         try {
             byte[] archive = scmClient.downloadArchive(task.repositoryId(), task.sourceSha());
@@ -53,8 +55,7 @@ public class SourceWorkspaceService {
             BuildSystem buildSystem = mavenRoot == null ? BuildSystem.OTHER : BuildSystem.MAVEN;
             Path workspaceRoot = mavenRoot != null ? mavenRoot : extractedRoot;
 
-            List<String> manifest = buildManifest(workspaceRoot, limits.maxArchiveEntries());
-            fillChangedFiles(task, changedFiles, workspaceRoot);
+            List<String> manifest = buildManifest(workspaceRoot);
 
             return new SourceWorkspace(
                     workspaceRoot, task.sourceSha(), task.targetSha(), buildSystem, manifest);
@@ -65,8 +66,28 @@ public class SourceWorkspaceService {
     }
 
     /**
+     * Returns a new list of {@link ChangedFile} records with {@code oldContent}
+     * and {@code newContent} loaded, leaving the input list untouched (so it works
+     * with immutable inputs). Content rules are per {@link ChangeType}:
+     * ADDED/MODIFIED/RENAMED read new content from the source-SHA workspace and old
+     * content from the target SHA; DELETED reads old content from the target SHA only
+     * and never from the source workspace.
+     */
+    public List<ChangedFile> enrichChangedFiles(ReviewTask task, SourceWorkspace workspace,
+                                                List<ChangedFile> changedFiles) {
+        if (changedFiles == null) {
+            return List.of();
+        }
+        List<ChangedFile> enriched = new ArrayList<>(changedFiles.size());
+        for (ChangedFile file : changedFiles) {
+            enriched.add(fillContent(task, file, workspace.rootPath()));
+        }
+        return enriched;
+    }
+
+    /**
      * Recursively deletes the workspace root and never throws. Empty ancestor
-     * directories up to {@code java.io.tmpdir} are removed too, so the outer
+     * directories below {@code java.io.tmpdir} are removed too, so the outer
      * temporary directory does not leak when GitLab wraps the repository.
      */
     public void cleanup(SourceWorkspace workspace) {
@@ -80,7 +101,7 @@ public class SourceWorkspaceService {
         Path parent = root.getParent();
         while (parent != null) {
             Path normalized = parent.toAbsolutePath().normalize();
-            if (normalized.equals(tmp) || !isEmptyDirectory(normalized)) {
+            if (!normalized.startsWith(tmp) || normalized.equals(tmp) || !isEmptyDirectory(normalized)) {
                 break;
             }
             try {
@@ -90,15 +111,6 @@ public class SourceWorkspaceService {
                 break;
             }
             parent = parent.getParent();
-        }
-    }
-
-    private void fillChangedFiles(ReviewTask task, List<ChangedFile> changedFiles, Path workspaceRoot) {
-        if (changedFiles == null) {
-            return;
-        }
-        for (int i = 0; i < changedFiles.size(); i++) {
-            changedFiles.set(i, fillContent(task, changedFiles.get(i), workspaceRoot));
         }
     }
 
@@ -172,16 +184,17 @@ public class SourceWorkspaceService {
         return resolved;
     }
 
-    private List<String> buildManifest(Path root, int maxFiles) {
+    /**
+     * Lists regular files under {@code root} as {@code /}-separated paths relative
+     * to {@code root}, sorted. The manifest is bounded by the archive entry limit
+     * enforced during extraction ({@link ReviewLimits#maxArchiveEntries()}).
+     */
+    private List<String> buildManifest(Path root) {
         List<String> files = new ArrayList<>();
         try (Stream<Path> paths = Files.walk(root)) {
             for (Path path : paths.toList()) {
                 if (Files.isRegularFile(path)) {
                     files.add(root.relativize(path).toString().replace(File.separatorChar, '/'));
-                    if (files.size() > maxFiles) {
-                        throw new IllegalStateException(
-                                "Workspace file count exceeds " + maxFiles);
-                    }
                 }
             }
         } catch (IOException e) {
