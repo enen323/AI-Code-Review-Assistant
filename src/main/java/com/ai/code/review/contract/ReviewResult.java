@@ -29,22 +29,4 @@ public record ReviewResult(
     public int lineEnd() {
         return newLineEnd > 0 ? newLineEnd : oldLineEnd;
     }
-
-    /**
-     * Temporary compatibility constructor; removed in Task 7 once agents migrate.
-     * Maps legacy line numbers onto a {@link PositionType#NEW} finding.
-     */
-    public ReviewResult(
-            String agentId,
-            ReviewSeverity severity,
-            String category,
-            String filePath,
-            int lineStart,
-            int lineEnd,
-            String title,
-            String description,
-            String suggestion) {
-        this(agentId, severity, category, filePath, PositionType.NEW, 0, 0,
-                lineStart, lineEnd, title, description, suggestion);
-    }
 }

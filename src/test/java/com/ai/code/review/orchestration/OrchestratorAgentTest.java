@@ -1,192 +1,192 @@
 package com.ai.code.review.orchestration;
 
-import com.ai.code.review.contract.ReviewAgent;
-import com.ai.code.review.contract.CodeContext;
-import com.ai.code.review.contract.ReviewResult;
-import com.ai.code.review.contract.ReviewSeverity;
+import com.ai.code.review.contract.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /**
- * Tests for OrchestratorAgent verifying parallel execution and error handling.
+ * Tests for OrchestratorAgent verifying parallel execution, centralized
+ * validation, and per-agent failure isolation.
  */
 class OrchestratorAgentTest {
 
+    private static final String FILE_PATH = "src/main/java/com/example/Service.java";
+
     private OrchestratorAgent orchestrator;
+    private ReviewInput input;
 
     @BeforeEach
     void setUp() {
         orchestrator = new OrchestratorAgent();
+        String content = lines(20);
+        ChangedFile file = new ChangedFile(
+                FILE_PATH, FILE_PATH, ChangeType.MODIFIED, 1, 1, "diff", content, content, false);
+        CodeContext context = new CodeContext(
+                "pr-1", List.of(file), List.of(), null, null, null, null, false, List.of());
+        input = new ReviewInput(context,
+                new StaticAnalysisReport(ToolExecutionStatus.SUCCESS, List.of(), List.of(), Duration.ZERO));
     }
 
-    /**
-     * Tests that orchestrate calls all agents and collects their results.
-     */
     @Test
-    void testOrchestrateCollectsAllAgentResults() {
+    void testOrchestrateCollectsAllAgentResultsAndStatuses() {
         ReviewAgent agent1 = mock(ReviewAgent.class);
         ReviewAgent agent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-1", List.of(), List.of(), null, null, null, null, false, List.of());
-
-        ReviewResult result1 = new ReviewResult("agent1", ReviewSeverity.MAJOR, "security",
-                "file1.java", 10, 20, "Issue 1", "Desc 1", "Fix 1");
-        ReviewResult result2 = new ReviewResult("agent2", ReviewSeverity.INFO, "logic",
-                "file2.java", 5, 15, "Issue 2", "Desc 2", "Fix 2");
-
         when(agent1.getAgentType()).thenReturn("agent1");
-        when(agent1.review(context)).thenReturn(List.of(result1));
+        when(agent1.review(input)).thenReturn(List.of(result("agent1", 10, 20)));
         when(agent2.getAgentType()).thenReturn("agent2");
-        when(agent2.review(context)).thenReturn(List.of(result2));
+        when(agent2.review(input)).thenReturn(List.of(result("agent2", 5, 15)));
 
-        List<ReviewResult> results = orchestrator.orchestrate(context, List.of(agent1, agent2));
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, List.of(agent1, agent2));
 
-        assertEquals(2, results.size());
-        assertTrue(results.contains(result1));
-        assertTrue(results.contains(result2));
-        verify(agent1).review(context);
-        verify(agent2).review(context);
+        assertEquals(2, orchestration.results().size());
+        assertEquals(2, orchestration.statuses().size());
+        assertTrue(orchestration.statuses().stream()
+                .allMatch(status -> "SUCCESS".equals(status.status())));
+        verify(agent1).review(input);
+        verify(agent2).review(input);
     }
 
-    /**
-     * Tests that a failing agent does not prevent other agents from completing.
-     */
     @Test
-    void testFailingAgentDoesNotBlockOtherAgents() {
+    void testFailingAgentIsIsolatedWithFailedStatus() {
         ReviewAgent agent1 = mock(ReviewAgent.class);
         ReviewAgent agent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-2", List.of(), List.of(), null, null, null, null, false, List.of());
-
-        ReviewResult result2 = new ReviewResult("agent2", ReviewSeverity.MINOR, "logic",
-                "file2.java", 1, 5, "Issue 2", "Desc 2", "Fix 2");
-
         when(agent1.getAgentType()).thenReturn("agent1");
-        when(agent1.review(context)).thenThrow(new RuntimeException("Agent 1 failed"));
-
+        when(agent1.review(input)).thenThrow(new RuntimeException("Agent 1 boom"));
         when(agent2.getAgentType()).thenReturn("agent2");
-        when(agent2.review(context)).thenReturn(List.of(result2));
+        when(agent2.review(input)).thenReturn(List.of(result("agent2", 1, 2)));
 
-        List<ReviewResult> results = orchestrator.orchestrate(context, List.of(agent1, agent2));
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, List.of(agent1, agent2));
 
-        // Only agent2's result should be present
-        assertEquals(1, results.size());
-        assertEquals(result2, results.getFirst());
-        verify(agent1).review(context);
-        verify(agent2).review(context);
+        assertEquals(1, orchestration.results().size());
+        assertEquals("agent2", orchestration.results().getFirst().agentId());
+
+        AgentExecutionStatus failed = statusFor(orchestration, "agent1");
+        assertEquals("FAILED", failed.status());
+        assertTrue(failed.diagnostic().contains("Agent 1 boom"));
+
+        AgentExecutionStatus succeeded = statusFor(orchestration, "agent2");
+        assertEquals("SUCCESS", succeeded.status());
     }
 
-    /**
-     * Tests that all agents failing returns an empty list.
-     */
     @Test
-    void testAllAgentsFailingReturnsEmptyList() {
+    void testAllAgentsFailingReturnsNoResultsAndFailedStatuses() {
         ReviewAgent agent1 = mock(ReviewAgent.class);
         ReviewAgent agent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-3", List.of(), List.of(), null, null, null, null, false, List.of());
-
         when(agent1.getAgentType()).thenReturn("agent1");
-        when(agent1.review(context)).thenThrow(new RuntimeException("Agent 1 failed"));
+        when(agent1.review(input)).thenThrow(new RuntimeException("Agent 1 failed"));
         when(agent2.getAgentType()).thenReturn("agent2");
-        when(agent2.review(context)).thenThrow(new RuntimeException("Agent 2 failed"));
+        when(agent2.review(input)).thenThrow(new RuntimeException("Agent 2 failed"));
 
-        List<ReviewResult> results = orchestrator.orchestrate(context, List.of(agent1, agent2));
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, List.of(agent1, agent2));
 
-        assertTrue(results.isEmpty());
+        assertTrue(orchestration.results().isEmpty());
+        assertEquals(2, orchestration.statuses().size());
+        assertTrue(orchestration.statuses().stream()
+                .allMatch(status -> "FAILED".equals(status.status())));
     }
 
-    /**
-     * Tests that an agent returning null is skipped.
-     */
     @Test
-    void testNullResultFromAgentIsSkipped() {
+    void testNullAgentResultsBecomeFailedStatus() {
         ReviewAgent agent1 = mock(ReviewAgent.class);
         ReviewAgent agent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-4", List.of(), List.of(), null, null, null, null, false, List.of());
-
-        ReviewResult result2 = new ReviewResult("agent2", ReviewSeverity.INFO, "logic",
-                "file2.java", 1, 2, "Issue", "Desc", "Fix");
-
         when(agent1.getAgentType()).thenReturn("agent1");
-        when(agent1.review(context)).thenReturn(null);
+        when(agent1.review(input)).thenReturn(null);
         when(agent2.getAgentType()).thenReturn("agent2");
-        when(agent2.review(context)).thenReturn(List.of(result2));
+        when(agent2.review(input)).thenReturn(List.of(result("agent2", 1, 2)));
 
-        List<ReviewResult> results = orchestrator.orchestrate(context, List.of(agent1, agent2));
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, List.of(agent1, agent2));
 
-        assertEquals(1, results.size());
-        assertEquals(result2, results.getFirst());
+        assertEquals(1, orchestration.results().size());
+        assertEquals("FAILED", statusFor(orchestration, "agent1").status());
     }
 
-    /**
-     * Tests that null context returns empty list.
-     */
     @Test
-    void testNullContextReturnsEmptyList() {
+    void testInvalidResultFromAgentIsRejectedByOrchestrator() {
         ReviewAgent agent = mock(ReviewAgent.class);
-        List<ReviewResult> results = orchestrator.orchestrate(null, List.of(agent));
+        when(agent.getAgentType()).thenReturn("rogue");
+        when(agent.review(input)).thenReturn(List.of(result("rogue", 1, 999)));
 
-        assertTrue(results.isEmpty());
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, List.of(agent));
+
+        assertTrue(orchestration.results().isEmpty());
+        AgentExecutionStatus status = statusFor(orchestration, "rogue");
+        assertEquals("SUCCESS", status.status());
+        assertTrue(status.diagnostic().contains("rejected"));
+    }
+
+    @Test
+    void testNullInputReturnsEmptyResult() {
+        ReviewAgent agent = mock(ReviewAgent.class);
+
+        OrchestrationResult orchestration = orchestrator.orchestrate(null, List.of(agent));
+
+        assertTrue(orchestration.results().isEmpty());
+        assertTrue(orchestration.statuses().isEmpty());
         verifyNoInteractions(agent);
     }
 
-    /**
-     * Tests that empty agent list returns empty list.
-     */
     @Test
-    void testEmptyAgentListReturnsEmptyList() {
-        CodeContext context = new CodeContext("pr-5", List.of(), List.of(), null, null, null, null, false, List.of());
-        List<ReviewResult> results = orchestrator.orchestrate(context, List.of());
+    void testEmptyAgentListReturnsEmptyResult() {
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, List.of());
 
-        assertTrue(results.isEmpty());
+        assertTrue(orchestration.results().isEmpty());
+        assertTrue(orchestration.statuses().isEmpty());
     }
 
-    /**
-     * Tests that null agent list returns empty list.
-     */
     @Test
-    void testNullAgentListReturnsEmptyList() {
-        CodeContext context = new CodeContext("pr-6", List.of(), List.of(), null, null, null, null, false, List.of());
-        List<ReviewResult> results = orchestrator.orchestrate(context, null);
+    void testNullAgentListReturnsEmptyResult() {
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, null);
 
-        assertTrue(results.isEmpty());
+        assertTrue(orchestration.results().isEmpty());
+        assertTrue(orchestration.statuses().isEmpty());
     }
 
-    /**
-     * Tests that agents are called in parallel (execution completes in reasonable time).
-     */
     @Test
     void testParallelExecution() throws Exception {
         ReviewAgent slowAgent1 = mock(ReviewAgent.class);
         ReviewAgent slowAgent2 = mock(ReviewAgent.class);
-        CodeContext context = new CodeContext("pr-7", List.of(), List.of(), null, null, null, null, false, List.of());
-
-        ReviewResult result1 = new ReviewResult("agent1", ReviewSeverity.MAJOR, "security",
-                "file1.java", 1, 2, "Issue 1", "Desc 1", "Fix 1");
-        ReviewResult result2 = new ReviewResult("agent2", ReviewSeverity.INFO, "logic",
-                "file2.java", 3, 4, "Issue 2", "Desc 2", "Fix 2");
-
         when(slowAgent1.getAgentType()).thenReturn("agent1");
-        when(slowAgent1.review(context)).thenAnswer(invocation -> {
+        when(slowAgent1.review(input)).thenAnswer(invocation -> {
             Thread.sleep(200);
-            return List.of(result1);
+            return List.of(result("agent1", 1, 2));
         });
         when(slowAgent2.getAgentType()).thenReturn("agent2");
-        when(slowAgent2.review(context)).thenAnswer(invocation -> {
+        when(slowAgent2.review(input)).thenAnswer(invocation -> {
             Thread.sleep(200);
-            return List.of(result2);
+            return List.of(result("agent2", 3, 4));
         });
 
-        // If executed sequentially, this would take ~400ms. With virtual threads, much less.
         long start = System.currentTimeMillis();
-        List<ReviewResult> results = orchestrator.orchestrate(context, List.of(slowAgent1, slowAgent2));
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, List.of(slowAgent1, slowAgent2));
         long duration = System.currentTimeMillis() - start;
 
-        assertEquals(2, results.size());
-        // Should complete in less than 300ms if truly parallel (each takes 200ms)
+        assertEquals(2, orchestration.results().size());
         assertTrue(duration < 300, "Execution took " + duration + "ms, expected <300ms for parallel execution");
+    }
+
+    private static AgentExecutionStatus statusFor(OrchestrationResult orchestration, String agentId) {
+        return orchestration.statuses().stream()
+                .filter(status -> agentId.equals(status.agentId()))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static ReviewResult result(String agentId, int start, int end) {
+        return new ReviewResult(agentId, ReviewSeverity.MAJOR, "test", FILE_PATH,
+                PositionType.NEW, 0, 0, start, end, "title", "description", "suggestion");
+    }
+
+    private static String lines(int count) {
+        return IntStream.rangeClosed(1, count)
+                .mapToObj(i -> "line " + i)
+                .collect(Collectors.joining("\n"));
     }
 }

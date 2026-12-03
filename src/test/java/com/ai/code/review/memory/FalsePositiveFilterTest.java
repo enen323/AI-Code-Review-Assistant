@@ -1,6 +1,7 @@
 package com.ai.code.review.memory;
 
 import com.ai.code.review.contract.ReviewResult;
+import com.ai.code.review.contract.PositionType;
 import com.ai.code.review.contract.ReviewSeverity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,10 +35,7 @@ class FalsePositiveFilterTest {
         // Non-downgraded rule: passes through unchanged
         when(memoryService.isRuleDowngraded("security", "SQL_INJECTION")).thenReturn(false);
 
-        ReviewResult result = new ReviewResult(
-                "security", ReviewSeverity.CRITICAL, "SQL_INJECTION",
-                "Test.java", 10, 20,
-                "SQL Injection found", "Description", "Suggestion");
+        ReviewResult result = new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL_INJECTION", "Test.java", PositionType.NEW, 0, 0, 10, 20, "SQL Injection found", "Description", "Suggestion");
 
         List<ReviewResult> filtered = filter.filter(List.of(result));
 
@@ -53,10 +51,7 @@ class FalsePositiveFilterTest {
         when(memoryService.getRuleStats("security", "SQL_INJECTION"))
                 .thenReturn(RuleStats.fromCounts("SQL_INJECTION", "security", 10, 6, 4, true));
 
-        ReviewResult result = new ReviewResult(
-                "security", ReviewSeverity.CRITICAL, "SQL_INJECTION",
-                "Test.java", 10, 20,
-                "SQL Injection found", "Description", "Suggestion");
+        ReviewResult result = new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL_INJECTION", "Test.java", PositionType.NEW, 0, 0, 10, 20, "SQL Injection found", "Description", "Suggestion");
 
         List<ReviewResult> filtered = filter.filter(List.of(result));
 
@@ -71,9 +66,7 @@ class FalsePositiveFilterTest {
         when(memoryService.getRuleStats("agent", "RULE"))
                 .thenReturn(RuleStats.fromCounts("RULE", "agent", 5, 3, 2, true));
 
-        ReviewResult result = new ReviewResult(
-                "agent", ReviewSeverity.CRITICAL, "RULE",
-                "f.java", 1, 2, "t", "d", "s");
+        ReviewResult result = new ReviewResult("agent", ReviewSeverity.CRITICAL, "RULE", "f.java", PositionType.NEW, 0, 0, 1, 2, "t", "d", "s");
 
         assertEquals(ReviewSeverity.MAJOR, filter.filter(List.of(result)).get(0).severity());
     }
@@ -84,9 +77,7 @@ class FalsePositiveFilterTest {
         when(memoryService.getRuleStats("agent", "RULE"))
                 .thenReturn(RuleStats.fromCounts("RULE", "agent", 5, 3, 2, true));
 
-        ReviewResult result = new ReviewResult(
-                "agent", ReviewSeverity.MAJOR, "RULE",
-                "f.java", 1, 2, "t", "d", "s");
+        ReviewResult result = new ReviewResult("agent", ReviewSeverity.MAJOR, "RULE", "f.java", PositionType.NEW, 0, 0, 1, 2, "t", "d", "s");
 
         assertEquals(ReviewSeverity.MINOR, filter.filter(List.of(result)).get(0).severity());
     }
@@ -97,9 +88,7 @@ class FalsePositiveFilterTest {
         when(memoryService.getRuleStats("agent", "RULE"))
                 .thenReturn(RuleStats.fromCounts("RULE", "agent", 5, 3, 2, true));
 
-        ReviewResult result = new ReviewResult(
-                "agent", ReviewSeverity.MINOR, "RULE",
-                "f.java", 1, 2, "t", "d", "s");
+        ReviewResult result = new ReviewResult("agent", ReviewSeverity.MINOR, "RULE", "f.java", PositionType.NEW, 0, 0, 1, 2, "t", "d", "s");
 
         assertEquals(ReviewSeverity.INFO, filter.filter(List.of(result)).get(0).severity());
     }
@@ -110,9 +99,7 @@ class FalsePositiveFilterTest {
         when(memoryService.getRuleStats("agent", "RULE"))
                 .thenReturn(RuleStats.fromCounts("RULE", "agent", 5, 3, 2, true));
 
-        ReviewResult result = new ReviewResult(
-                "agent", ReviewSeverity.INFO, "RULE",
-                "f.java", 1, 2, "t", "d", "s");
+        ReviewResult result = new ReviewResult("agent", ReviewSeverity.INFO, "RULE", "f.java", PositionType.NEW, 0, 0, 1, 2, "t", "d", "s");
 
         assertEquals(ReviewSeverity.INFO, filter.filter(List.of(result)).get(0).severity());
     }
@@ -124,10 +111,7 @@ class FalsePositiveFilterTest {
         when(memoryService.getRuleStats("security", "SQL_INJECTION"))
                 .thenReturn(RuleStats.fromCounts("SQL_INJECTION", "security", 10, 2, 8, true));
 
-        ReviewResult result = new ReviewResult(
-                "security", ReviewSeverity.CRITICAL, "SQL_INJECTION",
-                "Test.java", 10, 20,
-                "SQL Injection found", "Description", "Suggestion");
+        ReviewResult result = new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL_INJECTION", "Test.java", PositionType.NEW, 0, 0, 10, 20, "SQL Injection found", "Description", "Suggestion");
 
         List<ReviewResult> filtered = filter.filter(List.of(result));
 
@@ -139,10 +123,7 @@ class FalsePositiveFilterTest {
         // Dismissed > accepted but NOT downgraded => should NOT suppress
         when(memoryService.isRuleDowngraded("security", "SQL_INJECTION")).thenReturn(false);
 
-        ReviewResult result = new ReviewResult(
-                "security", ReviewSeverity.MAJOR, "SQL_INJECTION",
-                "Test.java", 10, 20,
-                "SQL Injection found", "Description", "Suggestion");
+        ReviewResult result = new ReviewResult("security", ReviewSeverity.MAJOR, "SQL_INJECTION", "Test.java", PositionType.NEW, 0, 0, 10, 20, "SQL Injection found", "Description", "Suggestion");
 
         List<ReviewResult> filtered = filter.filter(List.of(result));
 
@@ -159,12 +140,8 @@ class FalsePositiveFilterTest {
         when(memoryService.getRuleStats("logic", "NULL_POINTER"))
                 .thenReturn(RuleStats.fromCounts("NULL_POINTER", "logic", 10, 1, 9, true));
 
-        ReviewResult r1 = new ReviewResult(
-                "security", ReviewSeverity.CRITICAL, "SQL_INJECTION",
-                "Test.java", 10, 20, "SQL Injection", "desc", "sug");
-        ReviewResult r2 = new ReviewResult(
-                "logic", ReviewSeverity.MAJOR, "NULL_POINTER",
-                "App.java", 5, 8, "Null Pointer", "desc", "sug");
+        ReviewResult r1 = new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL_INJECTION", "Test.java", PositionType.NEW, 0, 0, 10, 20, "SQL Injection", "desc", "sug");
+        ReviewResult r2 = new ReviewResult("logic", ReviewSeverity.MAJOR, "NULL_POINTER", "App.java", PositionType.NEW, 0, 0, 5, 8, "Null Pointer", "desc", "sug");
 
         List<ReviewResult> filtered = filter.filter(List.of(r1, r2));
 
@@ -187,9 +164,7 @@ class FalsePositiveFilterTest {
 
     @Test
     void testNullAgentTypePassesThrough() {
-        ReviewResult result = new ReviewResult(
-                null, ReviewSeverity.CRITICAL, "SQL_INJECTION",
-                "Test.java", 10, 20, "Title", "Desc", "Sug");
+        ReviewResult result = new ReviewResult(null, ReviewSeverity.CRITICAL, "SQL_INJECTION", "Test.java", PositionType.NEW, 0, 0, 10, 20, "Title", "Desc", "Sug");
 
         List<ReviewResult> filtered = filter.filter(List.of(result));
         assertEquals(1, filtered.size());
@@ -202,9 +177,7 @@ class FalsePositiveFilterTest {
         when(memoryService.getRuleStats("agent", "RULE"))
                 .thenReturn(RuleStats.fromCounts("RULE", "agent", 10, 6, 4, true));
 
-        ReviewResult result = new ReviewResult(
-                "agent", ReviewSeverity.CRITICAL, "RULE",
-                "f.java", 1, 2, "t", "d", "s");
+        ReviewResult result = new ReviewResult("agent", ReviewSeverity.CRITICAL, "RULE", "f.java", PositionType.NEW, 0, 0, 1, 2, "t", "d", "s");
 
         List<ReviewResult> filtered = filter.filter(List.of(result));
 
@@ -219,9 +192,7 @@ class FalsePositiveFilterTest {
         when(memoryService.getRuleStats("agent", "RULE"))
                 .thenReturn(RuleStats.fromCounts("RULE", "agent", 10, 5, 5, true));
 
-        ReviewResult result = new ReviewResult(
-                "agent", ReviewSeverity.MAJOR, "RULE",
-                "f.java", 1, 2, "t", "d", "s");
+        ReviewResult result = new ReviewResult("agent", ReviewSeverity.MAJOR, "RULE", "f.java", PositionType.NEW, 0, 0, 1, 2, "t", "d", "s");
 
         List<ReviewResult> filtered = filter.filter(List.of(result));
 

@@ -7,11 +7,15 @@ import com.ai.code.review.contract.ChangeType;
 import com.ai.code.review.contract.ChangedFile;
 import com.ai.code.review.contract.CodeContext;
 import com.ai.code.review.contract.CommentPublisher;
+import com.ai.code.review.contract.OrchestrationResult;
 import com.ai.code.review.contract.ReviewAgent;
+import com.ai.code.review.contract.ReviewInput;
 import com.ai.code.review.contract.ReviewResult;
 import com.ai.code.review.contract.ReviewTask;
 import com.ai.code.review.contract.ReviewTaskEvent;
 import com.ai.code.review.contract.ScmClient;
+import com.ai.code.review.contract.StaticAnalysisReport;
+import com.ai.code.review.contract.ToolExecutionStatus;
 import com.ai.code.review.contract.TriggerEvent;
 import com.ai.code.review.memory.MemoryService;
 import com.ai.code.review.orchestration.OrchestratorAgent;
@@ -26,6 +30,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.util.AopTestUtils;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -129,14 +134,16 @@ class AiCodeReviewIntegrationTest {
 
     private static final String AGENT_JSON_RESPONSE = """
             {
-                "severity": "MAJOR",
-                "category": "sql-injection",
-                "filePath": "src/main/java/com/example/App.java",
-                "newLineStart": 8,
-                "newLineEnd": 8,
-                "title": "SQL Injection Risk",
-                "description": "User input is directly concatenated into SQL query string, creating a SQL injection vulnerability.",
-                "suggestion": "Use parameterized queries with PreparedStatement and avoid string concatenation."
+                "results": [{
+                    "severity": "MAJOR",
+                    "category": "sql-injection",
+                    "filePath": "src/main/java/com/example/App.java",
+                    "newLineStart": 8,
+                    "newLineEnd": 8,
+                    "title": "SQL Injection Risk",
+                    "description": "User input is directly concatenated into SQL query string, creating a SQL injection vulnerability.",
+                    "suggestion": "Use parameterized queries with PreparedStatement and avoid string concatenation."
+                }]
             }
             """;
 
@@ -207,7 +214,7 @@ class AiCodeReviewIntegrationTest {
                 "Dependency graph should be populated by Task 5");
 
         // Act 2: Orchestrate agents (OrchestratorAgent + all ReviewAgents)
-        List<ReviewResult> results = orchestrator.orchestrate(context, agents);
+        List<ReviewResult> results = orchestrator.orchestrate(input(context), agents).results();
 
         assertNotNull(results, "Results should not be null");
         assertFalse(results.isEmpty(),
@@ -291,7 +298,7 @@ class AiCodeReviewIntegrationTest {
                 "No changed files for empty diff");
 
         // Orchestrate with empty context
-        List<ReviewResult> results = orchestrator.orchestrate(context, agents);
+        List<ReviewResult> results = orchestrator.orchestrate(input(context), agents).results();
         assertNotNull(results);
 
         // Aggregate
@@ -309,9 +316,9 @@ class AiCodeReviewIntegrationTest {
      */
     @Test
     void testPipelineWithNullContext() {
-        List<ReviewResult> results = orchestrator.orchestrate(null, agents);
-        assertNotNull(results);
-        assertTrue(results.isEmpty(),
+        OrchestrationResult orchestration = orchestrator.orchestrate(null, agents);
+        assertNotNull(orchestration);
+        assertTrue(orchestration.results().isEmpty(),
                 "Null context should produce empty results");
     }
 
@@ -352,9 +359,19 @@ class AiCodeReviewIntegrationTest {
     private ChangedFile appChangedFile() {
         return new ChangedFile(
                 "src/main/java/com/example/App.java",
+                "src/main/java/com/example/App.java",
                 ChangeType.ADDED,
                 20,
                 0,
-                SAMPLE_DIFF);
+                SAMPLE_DIFF,
+                null,
+                "// sample source\n".repeat(20),
+                false);
+    }
+
+    private static ReviewInput input(CodeContext context) {
+        return new ReviewInput(context, new StaticAnalysisReport(
+                ToolExecutionStatus.UNSUPPORTED, List.of(),
+                List.of("static analysis not run in this test"), Duration.ZERO));
     }
 }

@@ -7,8 +7,12 @@ import com.ai.code.review.memory.FalsePositiveFilter;
 import com.ai.code.review.contract.AggregatedReport;
 import com.ai.code.review.contract.CodeContext;
 import com.ai.code.review.contract.CommentPublisher;
+import com.ai.code.review.contract.OrchestrationResult;
+import com.ai.code.review.contract.ReviewInput;
 import com.ai.code.review.contract.ReviewResult;
 import com.ai.code.review.contract.ReviewTask;
+import com.ai.code.review.contract.StaticAnalysisReport;
+import com.ai.code.review.contract.ToolExecutionStatus;
 import com.ai.code.review.report.ReportGenerator;
 import com.ai.code.review.contract.TriggerEvent;
 import com.ai.code.review.contract.ReviewTaskEvent;
@@ -21,6 +25,7 @@ import org.springframework.stereotype.Component;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -67,7 +72,13 @@ public class ReviewTaskEventListener {
                 task.prId(), task.repositoryPath(), task.triggerEvent());        try {
             CodeContext context = contextBuilder.build(task);
 
-            List<ReviewResult> results = orchestrator.orchestrate(context, agents);
+            // Static analysis is wired into the pipeline in Task 8.
+            StaticAnalysisReport noStaticAnalysis = new StaticAnalysisReport(
+                    ToolExecutionStatus.UNSUPPORTED, List.of(),
+                    List.of("static analysis not run in this path"), Duration.ZERO);
+            OrchestrationResult orchestration = orchestrator.orchestrate(
+                    new ReviewInput(context, noStaticAnalysis), agents);
+            List<ReviewResult> results = orchestration.results();
 
             log.info("Review complete for {}. {} agents produced {} results.",
                     task.prId(), agents.size(), results.size());

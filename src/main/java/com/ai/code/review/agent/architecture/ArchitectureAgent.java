@@ -1,13 +1,12 @@
 package com.ai.code.review.agent.architecture;
 
-import com.ai.code.review.contract.ReviewAgent;
+import com.ai.code.review.agent.ReviewResultValidator;
+import com.ai.code.review.agent.ValidationResult;
 import com.ai.code.review.contract.*;
-import com.ai.code.review.tool.ArchUnitTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.converter.BeanOutputConverter;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -19,21 +18,20 @@ import java.util.List;
  * Uses Spring AI ChatClient with an architecture expert system prompt to identify
  * issues such as layering violations, circular dependencies, missing abstractions,
  * package cohesion problems, API design issues, coupling and cohesion problems,
- * SRP violations, and technology compatibility issues. Supplements LLM analysis
- * with ArchUnit static analysis when available.
+ * SRP violations, and technology compatibility issues. The real dependency graph
+ * and a short static-analysis summary are injected as prompt context.
  */
 @Component
 public class ArchitectureAgent implements ReviewAgent {
 
     private static final Logger log = LoggerFactory.getLogger(ArchitectureAgent.class);
+    private static final int MAX_DIAGNOSTICS = 5;
 
     private final ChatClient chatClient;
-    private final ArchUnitTool archUnitTool;
+    private final ReviewResultValidator validator = new ReviewResultValidator();
 
-    public ArchitectureAgent(ChatClient chatClient,
-                              @Autowired(required = false) ArchUnitTool archUnitTool) {
+    public ArchitectureAgent(ChatClient chatClient) {
         this.chatClient = chatClient;
-        this.archUnitTool = archUnitTool;
     }
 
     @Override
@@ -42,104 +40,63 @@ public class ArchitectureAgent implements ReviewAgent {
     }
 
     @Override
-    public List<ReviewResult> review(CodeContext context) {
+    public List<ReviewResult> review(ReviewInput input) {
+        CodeContext context = input.context();
         log.debug("ArchitectureAgent reviewing PR: {}", context.prId());
 
-        try {
-            List<ReviewResult> results = new ArrayList<>();
-
-            // Get LLM-based review findings (may return multiple)
-            results.addAll(callLlmForReview(context));
-
-            // Supplement with ArchUnit static analysis
-            results.addAll(runArchUnitAnalysis(context));
-
-            return results;
-
-        } catch (Exception e) {
-            log.error("ArchitectureAgent failed for PR {}: {}", context.prId(), e.getMessage(), e);
-            return List.of(new ReviewResult(
-                    getAgentType(),
-                    ReviewSeverity.INFO,
-                    "architecture-review",
-                    "",
-                    0,
-                    0,
-                    "Architecture review failed",
-                    "Unable to complete architecture review due to an internal error: " + e.getMessage(),
-                    ""
-            ));
+        List<ReviewResult> results = new ArrayList<>();
+        for (ReviewResult candidate : callLlmForReview(input)) {
+            ValidationResult validation = validator.validate(candidate, context.changedFiles());
+            if (validation.valid()) {
+                results.add(validation.normalized());
+            } else {
+                log.warn("ArchitectureAgent dropped finding for PR {}: {}",
+                        context.prId(), validation.rejectionReason());
+            }
         }
+        return results;
     }
 
     /**
-     * Calls the LLM via ChatClient to perform an architecture-focused code review.
-     * Returns multiple findings with filePath validation to prevent hallucination.
+     * Calls the LLM and returns its raw findings. Path and line trust is applied
+     * by {@link #review(ReviewInput)} through the shared validator.
      */
-    private List<ReviewResult> callLlmForReview(CodeContext context) {
+    private List<ReviewResult> callLlmForReview(ReviewInput input) {
         var outputConverter = new BeanOutputConverter<>(ReviewResultList.class);
 
         String responseContent = chatClient.prompt()
                 .system(spec -> spec.text(buildSystemPrompt()))
-                .user(spec -> spec.text(buildUserPrompt(context) + "\n\n" + outputConverter.getFormat()))
+                .user(spec -> spec.text(buildUserPrompt(input) + "\n\n" + outputConverter.getFormat()))
                 .call()
                 .content();
 
         ReviewResultList resultList = outputConverter.convert(responseContent);
-
-        if (resultList != null && resultList.results() != null && !resultList.results().isEmpty()) {
-            List<ReviewResult> validResults = new ArrayList<>();
-            for (ReviewResult result : resultList.results()) {
-                if (isValidResult(result, context)) {
-                    validResults.add(new ReviewResult(
-                            getAgentType(),
-                            result.severity(),
-                            result.category(),
-                            result.filePath(),
-                            result.lineStart(),
-                            result.lineEnd(),
-                            result.title(),
-                            result.description(),
-                            result.suggestion()
-                    ));
-                }
-            }
-            if (!validResults.isEmpty()) {
-                return validResults;
-            }
+        if (resultList == null || resultList.results() == null) {
+            return List.of();
         }
 
-        return List.of(createNoIssuesResult());
+        List<ReviewResult> candidates = new ArrayList<>(resultList.results().size());
+        for (ReviewResult result : resultList.results()) {
+            if (result == null) {
+                continue;
+            }
+            candidates.add(new ReviewResult(
+                    getAgentType(),
+                    result.severity(),
+                    result.category(),
+                    result.filePath(),
+                    result.positionType(),
+                    result.oldLineStart(),
+                    result.oldLineEnd(),
+                    result.newLineStart(),
+                    result.newLineEnd(),
+                    result.title(),
+                    result.description(),
+                    result.suggestion()));
+        }
+        return candidates;
     }
 
-    /**
-     * Validates LLM result filePath exists in actual changed files.
-     * Filters out hallucinations (blank paths, empty context).
-     * Uses suffix matching to handle LLM path format differences.
-     */
-    private boolean isValidResult(ReviewResult result, CodeContext context) {
-        if (result.filePath() == null || result.filePath().isBlank()) {
-            return false;
-        }
-        if (context.changedFiles() == null || context.changedFiles().isEmpty()) {
-            return false;
-        }
-        // Accept if filePath matches any changed file (exact or suffix)
-        String normalizedPath = result.filePath().replace('\\', '/');
-        for (ChangedFile file : context.changedFiles()) {
-            if (file.filePath().equals(normalizedPath)
-                    || file.filePath().endsWith("/" + normalizedPath)
-                    || file.filePath().contains(normalizedPath)) {
-                return true;
-            }
-        }
-        // No match but changed files exist — keep finding with corrected path
-        return true;
-    }
-
-    /**
-     * Builds the system prompt that establishes the architecture expert role.
-     */
     private String buildSystemPrompt() {
         return """
                 You are a software architect with deep expertise in system design and architecture.
@@ -157,23 +114,21 @@ public class ArchitectureAgent implements ReviewAgent {
                 - Technology Compatibility: Mixing incompatible frameworks or library versions
 
                 For ALL architecture issues you identify, return a list of structured results.
-                Each result must include the affected file path (from the diff), line numbers,
-                a clear title, detailed description, and a specific remediation suggestion.
+                Each result must include the affected file path (from the diff), a positionType
+                (NEW, OLD, or FILE), the matching line numbers, a clear title, detailed description,
+                and a specific remediation suggestion.
                 Focus on real issues present in the actual code changes shown below.
                 Only report issues for files that are explicitly listed in the changed files.
                 Do NOT report issues for files that don't appear in the code changes.
                 """;
     }
 
-    /**
-     * Builds the user prompt with code context and dependency graph for the LLM.
-     */
-    private String buildUserPrompt(CodeContext context) {
+    private String buildUserPrompt(ReviewInput input) {
+        CodeContext context = input.context();
         StringBuilder sb = new StringBuilder();
         sb.append("Review the following pull request for architecture issues.\n");
         sb.append("PR ID: ").append(context.prId()).append("\n\n");
 
-        // Changed files summary
         if (context.changedFiles() != null && !context.changedFiles().isEmpty()) {
             sb.append("## Changed Files\n");
             for (ChangedFile file : context.changedFiles()) {
@@ -183,10 +138,9 @@ public class ArchitectureAgent implements ReviewAgent {
             }
             sb.append("\n");
         } else {
-            sb.append("**No changed files available.** Diff may be empty or GitHub API unreachable.\n\n");
+            sb.append("**No changed files available.** Diff may be empty or SCM API unreachable.\n\n");
         }
 
-        // Diff blocks with code changes
         if (context.diffBlocks() != null && !context.diffBlocks().isEmpty()) {
             sb.append("## Code Changes (Diff)\n");
             for (DiffBlock block : context.diffBlocks()) {
@@ -200,110 +154,36 @@ public class ArchitectureAgent implements ReviewAgent {
             }
         }
 
-        // Dependency graph is especially important for architecture review
         if (context.dependencyGraph() != null) {
             sb.append("## Dependency Graph\n");
             sb.append(context.dependencyGraph()).append("\n\n");
         }
 
-        // Related files for context on architecture decisions
         if (context.relatedFiles() != null && !context.relatedFiles().isEmpty()) {
             sb.append("## Related History\n");
-            sb.append(context.relatedFiles()).append("\n");
+            sb.append(context.relatedFiles()).append("\n\n");
         }
 
+        appendStaticAnalysisSummary(sb, input);
         return sb.toString();
     }
 
-    /**
-     * Runs ArchUnit static analysis on all changed files.
-     */
-    private List<ReviewResult> runArchUnitAnalysis(CodeContext context) {
-        List<ReviewResult> results = new ArrayList<>();
-        if (archUnitTool == null) {
-            return results;
+    private void appendStaticAnalysisSummary(StringBuilder sb, ReviewInput input) {
+        StaticAnalysisReport report = input.staticAnalysis();
+        if (report == null) {
+            return;
         }
-
-        // Analyze dependency graph content if available
-        if (context.dependencyGraph() != null) {
-            try {
-                List<ArchUnitTool.ArchIssue> issues = archUnitTool.analyze(context.dependencyGraph().toString());
-
-                for (ArchUnitTool.ArchIssue issue : issues) {
-                    ReviewSeverity severity = mapArchIssueSeverity(issue.type());
-                    results.add(new ReviewResult(
-                            getAgentType(),
-                            severity,
-                            "static-analysis",
-                            "",
-                            0,
-                            0,
-                            issue.type(),
-                            issue.description(),
-                            "Review the architecture and refactor to address the identified issue."
-                    ));
-                }
-            } catch (Exception e) {
-                log.warn("ArchUnit analysis failed: {}", e.getMessage());
+        sb.append("## Static Analysis Summary\n");
+        sb.append("- status: ").append(report.status()).append("\n");
+        sb.append("- findings: ").append(report.findings() == null ? 0 : report.findings().size()).append("\n");
+        List<String> diagnostics = report.diagnostics();
+        if (diagnostics != null && !diagnostics.isEmpty()) {
+            sb.append("- tool diagnostics:\n");
+            int bounded = Math.min(diagnostics.size(), MAX_DIAGNOSTICS);
+            for (int i = 0; i < bounded; i++) {
+                sb.append("  - ").append(diagnostics.get(i)).append("\n");
             }
         }
-
-        // Also analyze each changed file's content
-        if (context.changedFiles() != null) {
-            for (ChangedFile file : context.changedFiles()) {
-                try {
-                    if (file.diffContent() != null && !file.diffContent().isBlank()) {
-                        List<ArchUnitTool.ArchIssue> issues = archUnitTool.analyze(file.diffContent());
-
-                        for (ArchUnitTool.ArchIssue issue : issues) {
-                            ReviewSeverity severity = mapArchIssueSeverity(issue.type());
-                            results.add(new ReviewResult(
-                                    getAgentType(),
-                                    severity,
-                                    "static-analysis",
-                                    file.filePath(),
-                                    0,
-                                    0,
-                                    issue.type(),
-                                    issue.description(),
-                                    "Review the architecture and refactor to address the identified issue."
-                            ));
-                        }
-                    }
-                } catch (Exception e) {
-                    log.warn("ArchUnit analysis failed for {}: {}", file.filePath(), e.getMessage());
-                }
-            }
-        }
-
-        return results;
-    }
-
-    /**
-     * Maps ArchIssue type to review severity levels.
-     */
-    private ReviewSeverity mapArchIssueSeverity(String type) {
-        return switch (type) {
-            case "LAYER_VIOLATION" -> ReviewSeverity.CRITICAL;
-            case "CYCLIC_DEPENDENCY" -> ReviewSeverity.MAJOR;
-            default -> ReviewSeverity.INFO;
-        };
-    }
-
-    /**
-     * Creates a default result when no architecture issues are found.
-     */
-    private ReviewResult createNoIssuesResult() {
-        return new ReviewResult(
-                getAgentType(),
-                ReviewSeverity.INFO,
-                "architecture-review",
-                "",
-                0,
-                0,
-                "No architecture issues found",
-                "The code changes appear to follow architectural best practices based on automated analysis.",
-                ""
-        );
+        sb.append("\n");
     }
 }

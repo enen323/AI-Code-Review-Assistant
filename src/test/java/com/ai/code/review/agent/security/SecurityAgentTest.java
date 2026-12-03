@@ -1,13 +1,16 @@
 package com.ai.code.review.agent.security;
 
+import com.ai.code.review.agent.StaticFindingSelector;
 import com.ai.code.review.contract.*;
-import com.ai.code.review.tool.SpotBugsTool;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -15,16 +18,19 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 /**
- * Tests for SecurityAgent verifying prompt construction, LLM interaction, and SpotBugs integration.
+ * Tests for SecurityAgent verifying prompt construction, LLM interaction, static
+ * finding injection, and centralized validation.
  */
 class SecurityAgentTest {
+
+    private static final String FILE_PATH = "src/main/java/com/example/UserRepository.java";
 
     private ChatClient chatClient;
     private ChatClient.ChatClientRequestSpec requestSpec;
     private ChatClient.CallResponseSpec callSpec;
     private ChatClient.PromptSystemSpec systemSpec;
     private ChatClient.PromptUserSpec userSpec;
-    private SpotBugsTool spotBugsTool;
+    private StaticFindingSelector selector;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -34,50 +40,33 @@ class SecurityAgentTest {
         callSpec = mock(ChatClient.CallResponseSpec.class);
         systemSpec = mock(ChatClient.PromptSystemSpec.class);
         userSpec = mock(ChatClient.PromptUserSpec.class);
+        selector = new StaticFindingSelector(50);
 
-        // Chain: prompt() -> ChatClientRequestSpec
         when(chatClient.prompt()).thenReturn(requestSpec);
-
-        // Chain: system(consumer) executes consumer then returns requestSpec
         when(requestSpec.system(any(Consumer.class))).thenAnswer(invocation -> {
             Consumer<ChatClient.PromptSystemSpec> consumer = invocation.getArgument(0);
             consumer.accept(systemSpec);
             return requestSpec;
         });
-
-        // Chain: user(consumer) executes consumer then returns requestSpec
         when(requestSpec.user(any(Consumer.class))).thenAnswer(invocation -> {
             Consumer<ChatClient.PromptUserSpec> consumer = invocation.getArgument(0);
             consumer.accept(userSpec);
             return requestSpec;
         });
-
-        // Chain: call() -> CallResponseSpec, content() -> String
         when(requestSpec.call()).thenReturn(callSpec);
-
-        // Stub PromptSystemSpec.text() to return itself
         when(systemSpec.text(anyString())).thenReturn(systemSpec);
-        // Stub PromptUserSpec.text() to return itself
         when(userSpec.text(anyString())).thenReturn(userSpec);
-
-        spotBugsTool = mock(SpotBugsTool.class);
     }
 
-    /**
-     * Tests that the security agent returns a ReviewResult with the correct agent type.
-     */
     @Test
     void testAgentTypeIsSecurity() {
-        SecurityAgent agent = new SecurityAgent(chatClient, null);
+        SecurityAgent agent = new SecurityAgent(chatClient, selector);
         assertEquals("security", agent.getAgentType());
     }
 
-    /**
-     * Tests that the security agent correctly parses the LLM response into a ReviewResult.
-     */
     @Test
     void testReviewReturnsParsedResult() {
-        String jsonResponse = """
+        when(callSpec.content()).thenReturn("""
                 {
                     "results": [{
                         "severity": "CRITICAL",
@@ -90,192 +79,152 @@ class SecurityAgentTest {
                         "suggestion": "Use parameterized queries with PreparedStatement."
                     }]
                 }
-                """;
-        when(callSpec.content()).thenReturn(jsonResponse);
+                """);
 
-        SecurityAgent agent = new SecurityAgent(chatClient, null);
-        CodeContext context = createSampleContext("pr-1");
-        List<ReviewResult> results = agent.review(context);
+        SecurityAgent agent = new SecurityAgent(chatClient, selector);
+        List<ReviewResult> results = agent.review(input(createSampleContext("pr-1"), emptyReport()));
 
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
+        assertEquals(1, results.size());
         ReviewResult result = results.getFirst();
         assertEquals("security", result.agentId());
         assertEquals(ReviewSeverity.CRITICAL, result.severity());
         assertEquals("sql-injection", result.category());
-        assertEquals("src/main/java/com/example/UserRepository.java", result.filePath());
-        assertEquals(42, result.lineStart());
-        assertEquals(45, result.lineEnd());
-        assertEquals("SQL Injection Vulnerability", result.title());
-        assertTrue(result.description().contains("SQL query"));
-        assertTrue(result.suggestion().contains("PreparedStatement"));
+        assertEquals(FILE_PATH, result.filePath());
+        assertEquals(42, result.newLineStart());
+        assertEquals(45, result.newLineEnd());
+        assertEquals(PositionType.NEW, result.positionType());
     }
 
-    /**
-     * Tests that the system prompt contains security-related instructions.
-     */
     @Test
     void testSystemPromptContainsSecurityContext() {
-        when(callSpec.content()).thenReturn(createEmptyReviewJson());
+        when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        SecurityAgent agent = new SecurityAgent(chatClient, null);
-        agent.review(createSampleContext("pr-2"));
+        new SecurityAgent(chatClient, selector).review(input(createSampleContext("pr-2"), emptyReport()));
 
-        // Verify system prompt contains security-focused instructions
         verify(systemSpec).text(argThat((String prompt) ->
-                prompt.contains("security") &&
-                prompt.contains("SQL Injection") &&
-                prompt.contains("XSS") &&
-                prompt.contains("Authentication/Authorization")
-        ));
+                prompt.contains("security")
+                        && prompt.contains("SQL Injection")
+                        && prompt.contains("XSS")
+                        && prompt.contains("Authentication/Authorization")));
     }
 
-    /**
-     * Tests that the user prompt includes the code context.
-     */
     @Test
     void testUserPromptContainsCodeContext() {
-        when(callSpec.content()).thenReturn(createEmptyReviewJson());
+        when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        SecurityAgent agent = new SecurityAgent(chatClient, null);
-        CodeContext context = createSampleContext("pr-3");
-        agent.review(context);
+        new SecurityAgent(chatClient, selector).review(input(createSampleContext("pr-3"), emptyReport()));
 
-        // Verify user prompt contains PR ID and code context
         verify(userSpec).text(argThat((String prompt) ->
-                prompt.contains("pr-3") &&
-                prompt.contains("Changed Files")
-        ));
+                prompt.contains("pr-3") && prompt.contains("Changed Files")));
     }
 
-    /**
-     * Tests that SpotBugs findings are appended when SpotBugsTool is available.
-     */
     @Test
-    void testSpotBugsFindingsAreIncluded() {
-        String jsonResponse = """
+    void testSpotBugsFindingsOnChangedFilesAreInjectedIntoPrompt() {
+        when(callSpec.content()).thenReturn(emptyReviewJson());
+        StaticAnalysisReport report = new StaticAnalysisReport(
+                ToolExecutionStatus.SUCCESS,
+                List.of(
+                        new ToolFinding("spotbugs", "EMPTY_CATCH_BLOCK", ReviewSeverity.MAJOR,
+                                "SECURITY", FILE_PATH, 25, 25, "Empty catch block detected"),
+                        new ToolFinding("spotbugs", "IGNORED_ELSEWHERE", ReviewSeverity.MINOR,
+                                "SECURITY", "src/main/java/com/example/Unchanged.java", 1, 1,
+                                "Finding on unchanged file")),
+                List.of(),
+                Duration.ofMillis(1));
+
+        new SecurityAgent(chatClient, selector).review(input(createSampleContext("pr-4"), report));
+
+        verify(userSpec).text(argThat((String prompt) ->
+                prompt.contains("Static Analysis Findings (SpotBugs")
+                        && prompt.contains("EMPTY_CATCH_BLOCK")
+                        && !prompt.contains("IGNORED_ELSEWHERE")));
+    }
+
+    @Test
+    void testHallucinatedPathIsDropped() {
+        when(callSpec.content()).thenReturn("""
                 {
                     "results": [{
                         "severity": "MAJOR",
                         "category": "xss",
-                        "filePath": "src/main/java/com/example/Controller.java",
-                        "newLineStart": 15,
-                        "newLineEnd": 18,
-                        "title": "XSS Vulnerability",
-                        "description": "User input rendered without escaping.",
-                        "suggestion": "Use proper output encoding."
+                        "filePath": "src/main/java/com/example/Missing.java",
+                        "newLineStart": 1,
+                        "newLineEnd": 2,
+                        "title": "XSS",
+                        "description": "d",
+                        "suggestion": "s"
                     }]
                 }
-                """;
-        when(callSpec.content()).thenReturn(jsonResponse);
+                """);
 
-        // Mock SpotBugs to return a finding
-        SpotBugsTool.BugPattern bugPattern = new SpotBugsTool.BugPattern(
-                "src/main/java/com/example/BadCode.java", 25,
-                "EMPTY_CATCH_BLOCK", "Empty catch block detected");
-        when(spotBugsTool.analyze(anyString(), anyString()))
-                .thenReturn(List.of(bugPattern));
+        List<ReviewResult> results = new SecurityAgent(chatClient, selector)
+                .review(input(createSampleContext("pr-5"), emptyReport()));
 
-        SecurityAgent agent = new SecurityAgent(chatClient, spotBugsTool);
-        CodeContext context = createSampleContext("pr-4");
-        List<ReviewResult> results = agent.review(context);
-
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
-        // The SpotBugs findings should be included as separate results
-        boolean hasSpotBugsFinding = results.stream()
-                .anyMatch(r -> r.category().equals("static-analysis") &&
-                        r.title().contains("EMPTY_CATCH_BLOCK"));
-        assertTrue(hasSpotBugsFinding, "Should include SpotBugs static analysis findings");
+        assertTrue(results.isEmpty(), "Hallucinated path must be rejected");
     }
 
-    /**
-     * Tests that the agent handles SpotBugs failures gracefully.
-     */
     @Test
-    void testSpotBugsFailureDoesNotFailReview() {
-        String jsonResponse = """
+    void testLineOverflowIsDropped() {
+        when(callSpec.content()).thenReturn("""
                 {
                     "results": [{
-                        "severity": "INFO",
-                        "category": "info",
-                        "filePath": "src/main/java/com/example/Config.java",
+                        "severity": "MAJOR",
+                        "category": "xss",
+                        "filePath": "src/main/java/com/example/UserRepository.java",
                         "newLineStart": 1,
-                        "newLineEnd": 1,
-                        "title": "No issues",
-                        "description": "No security issues found.",
-                        "suggestion": ""
+                        "newLineEnd": 9999,
+                        "title": "XSS",
+                        "description": "d",
+                        "suggestion": "s"
                     }]
                 }
-                """;
-        when(callSpec.content()).thenReturn(jsonResponse);
+                """);
 
-        // SpotBugs throws an exception
-        when(spotBugsTool.analyze(anyString(), anyString()))
-                .thenThrow(new RuntimeException("SpotBugs failed"));
+        List<ReviewResult> results = new SecurityAgent(chatClient, selector)
+                .review(input(createSampleContext("pr-6"), emptyReport()));
 
-        SecurityAgent agent = new SecurityAgent(chatClient, spotBugsTool);
-        CodeContext context = createSampleContext("pr-5");
-        List<ReviewResult> results = agent.review(context);
-
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
-        assertEquals("security", results.getFirst().agentId());
+        assertTrue(results.isEmpty(), "Line overflow must be rejected");
     }
 
-    /**
-     * Tests that LLM failure returns a graceful error result.
-     */
     @Test
-    void testLlmFailureReturnsGracefulError() {
+    void testLlmFailurePropagatesToOrchestrator() {
         when(callSpec.content()).thenThrow(new RuntimeException("LLM API error"));
 
-        SecurityAgent agent = new SecurityAgent(chatClient, null);
-        CodeContext context = createSampleContext("pr-6");
-        List<ReviewResult> results = agent.review(context);
+        SecurityAgent agent = new SecurityAgent(chatClient, selector);
+        ReviewInput input = input(createSampleContext("pr-7"), emptyReport());
 
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
-        ReviewResult result = results.getFirst();
-        assertEquals("security", result.agentId());
-        assertEquals(ReviewSeverity.INFO, result.severity());
-        assertTrue(result.title().contains("failed") || result.title().contains("Failed"));
+        RuntimeException error = assertThrows(RuntimeException.class, () -> agent.review(input));
+        assertTrue(error.getMessage().contains("LLM API error"));
     }
 
-    /**
-     * Tests that the agent handles empty code context.
-     */
     @Test
-    void testEmptyCodeContext() {
-        when(callSpec.content()).thenReturn(createEmptyReviewJson());
+    void testEmptyLlmResultsReturnNoFindings() {
+        when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        SecurityAgent agent = new SecurityAgent(chatClient, null);
-        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), null, null, null, null, false, List.of());
-        List<ReviewResult> results = agent.review(emptyContext);
+        List<ReviewResult> results = new SecurityAgent(chatClient, selector)
+                .review(input(createSampleContext("pr-8"), emptyReport()));
 
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
-        assertEquals("security", results.getFirst().agentId());
+        assertTrue(results.isEmpty());
     }
 
-    /**
-     * Creates a sample code context for testing.
-     */
-    private CodeContext createSampleContext(String prId) {
+    private static ReviewInput input(CodeContext context, StaticAnalysisReport report) {
+        return new ReviewInput(context, report);
+    }
+
+    private static StaticAnalysisReport emptyReport() {
+        return new StaticAnalysisReport(ToolExecutionStatus.SUCCESS, List.of(), List.of(), Duration.ZERO);
+    }
+
+    private static CodeContext createSampleContext(String prId) {
+        String content = lines(60);
         ChangedFile changedFile = new ChangedFile(
-                "src/main/java/com/example/UserRepository.java",
-                ChangeType.MODIFIED, 5, 2, "diff content here");
+                FILE_PATH, FILE_PATH, ChangeType.MODIFIED,
+                5, 2, "diff content here", content, content, false);
         DiffBlock diffBlock = new DiffBlock(
-                "src/main/java/com/example/UserRepository.java",
-                40, 42, 5, 8,
+                FILE_PATH, 40, 42, 5, 8,
                 "@@ -40,5 +42,8 @@",
                 List.of(new DiffLine(LineType.CONTEXT, 0, 0, " public User findUser(String id) {"),
-                        new DiffLine(LineType.CONTEXT, 0, 0, "-    String query = \"SELECT * FROM users WHERE id = '\" + id + \"'\";"),
-                        new DiffLine(LineType.CONTEXT, 0, 0, "+    String query = \"SELECT * FROM users WHERE id = ?\";"),
-                        new DiffLine(LineType.CONTEXT, 0, 0, "+    PreparedStatement stmt = connection.prepareStatement(query);"),
-                        new DiffLine(LineType.CONTEXT, 0, 0, "+    stmt.setString(1, id);"),
-                        new DiffLine(LineType.CONTEXT, 0, 0, "     return executeQuery(query);"),
-                        new DiffLine(LineType.CONTEXT, 0, 0, " }")));
+                        new DiffLine(LineType.CONTEXT, 0, 0, "+    String query = \"SELECT * FROM users WHERE id = ?\";")));
         return new CodeContext(
                 prId,
                 List.of(changedFile),
@@ -288,22 +237,16 @@ class SecurityAgentTest {
                 List.of());
     }
 
-    /**
-     * Creates a JSON response indicating no issues found.
-     */
-    private String createEmptyReviewJson() {
+    private static String lines(int count) {
+        return IntStream.rangeClosed(1, count)
+                .mapToObj(i -> "line " + i)
+                .collect(Collectors.joining("\n"));
+    }
+
+    private static String emptyReviewJson() {
         return """
                 {
-                    "results": [{
-                        "severity": "INFO",
-                        "category": "security-review",
-                        "filePath": "",
-                        "newLineStart": 0,
-                        "newLineEnd": 0,
-                        "title": "No security issues found",
-                        "description": "No issues detected.",
-                        "suggestion": ""
-                    }]
+                    "results": []
                 }
                 """;
     }

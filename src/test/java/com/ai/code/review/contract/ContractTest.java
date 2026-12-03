@@ -47,19 +47,17 @@ class ContractTest {
     }
 
     @Test
-    void reviewResultSupportsCanonicalAndCompatibilityConstructors() {
-        // 9-arg compatibility constructor maps to PositionType.NEW.
-        ReviewResult compat = new ReviewResult(
-                "agent", ReviewSeverity.MAJOR, "category", "File.java",
-                10, 12, "Title", "Description", "Suggestion");
-        assertEquals("agent", compat.agentId());
-        assertEquals(PositionType.NEW, compat.positionType());
-        assertEquals(0, compat.oldLineStart());
-        assertEquals(10, compat.newLineStart());
-        assertEquals(10, compat.lineStart());
-        assertEquals(12, compat.lineEnd());
-
+    void reviewResultUsesCanonicalPositionShape() {
         // Canonical 13-arg shape; lineStart()/lineEnd() prefer the new-line range.
+        ReviewResult newPosition = new ReviewResult(
+                "agent", ReviewSeverity.MAJOR, "category", "File.java",
+                PositionType.NEW, 0, 0, 10, 12,
+                "Title", "Description", "Suggestion");
+        assertEquals(PositionType.NEW, newPosition.positionType());
+        assertEquals(10, newPosition.newLineStart());
+        assertEquals(10, newPosition.lineStart());
+        assertEquals(12, newPosition.lineEnd());
+
         ReviewResult canonical = new ReviewResult(
                 "agent", ReviewSeverity.MAJOR, "category", "File.java",
                 PositionType.OLD, 5, 7, 0, 0,
@@ -147,6 +145,6 @@ class ContractTest {
     }
 
     private static ReviewResult sampleResult() {
-        return new ReviewResult("agent", ReviewSeverity.INFO, "cat", "File.java", 1, 1, "t", "d", "s");
+        return new ReviewResult("agent", ReviewSeverity.INFO, "cat", "File.java", PositionType.NEW, 0, 0, 1, 1, "t", "d", "s");
     }
 }

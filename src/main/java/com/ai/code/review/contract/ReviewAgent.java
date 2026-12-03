@@ -5,19 +5,20 @@ import java.util.List;
 /**
  * Base interface for all review agents.
  *
- * Task 1 preserves the existing {@code review(CodeContext)} signature;
- * Task 7 migrates every implementation to {@code review(ReviewInput)}.
+ * Every agent receives the same {@link ReviewInput} (context plus normalized
+ * static analysis) so provider details and tool output never leak into an
+ * individual agent's trust model.
  */
 @FunctionalInterface
 public interface ReviewAgent {
 
     /**
-     * Reviews the given code context and returns review results.
+     * Reviews the given input and returns validated review results.
      *
-     * @param context the code context to review
-     * @return list of review results (may be empty)
+     * @param input context plus normalized static-analysis report
+     * @return list of review results (may be empty, never null)
      */
-    List<ReviewResult> review(CodeContext context);
+    List<ReviewResult> review(ReviewInput input);
 
     /**
      * Returns the type identifier for this agent.

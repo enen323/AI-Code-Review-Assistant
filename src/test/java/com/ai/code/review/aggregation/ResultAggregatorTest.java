@@ -2,6 +2,7 @@ package com.ai.code.review.aggregation;
 
 import com.ai.code.review.contract.AggregatedReport;
 import com.ai.code.review.contract.ReviewResult;
+import com.ai.code.review.contract.PositionType;
 import com.ai.code.review.contract.ReviewSeverity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,9 +55,7 @@ class ResultAggregatorTest {
      */
     @Test
     void testSingleResultIsPreserved() {
-        ReviewResult result = new ReviewResult("security", ReviewSeverity.CRITICAL,
-                "SQL_INJECTION", "src/main/java/UserService.java",
-                10, 15, "SQL Injection Risk", "User input not sanitized", "Use prepared statements");
+        ReviewResult result = new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL_INJECTION", "src/main/java/UserService.java", PositionType.NEW, 0, 0, 10, 15, "SQL Injection Risk", "User input not sanitized", "Use prepared statements");
 
         AggregatedReport report = aggregator.aggregate(List.of(result), "pr-3");
 
@@ -74,15 +73,9 @@ class ResultAggregatorTest {
      */
     @Test
     void testDeduplicationKeepsHighestSeverity() {
-        ReviewResult minor = new ReviewResult("code-style", ReviewSeverity.MINOR,
-                "NAMING", "FileService.java", 5, 10,
-                "Poor naming", "Name could be better", "Rename it");
-        ReviewResult major = new ReviewResult("logic", ReviewSeverity.MAJOR,
-                "NAMING", "FileService.java", 5, 10,
-                "Poor naming", "Name could be better", "Rename it");
-        ReviewResult critical = new ReviewResult("security", ReviewSeverity.CRITICAL,
-                "NAMING", "FileService.java", 5, 10,
-                "Poor naming", "Name could be better", "Rename it");
+        ReviewResult minor = new ReviewResult("code-style", ReviewSeverity.MINOR, "NAMING", "FileService.java", PositionType.NEW, 0, 0, 5, 10, "Poor naming", "Name could be better", "Rename it");
+        ReviewResult major = new ReviewResult("logic", ReviewSeverity.MAJOR, "NAMING", "FileService.java", PositionType.NEW, 0, 0, 5, 10, "Poor naming", "Name could be better", "Rename it");
+        ReviewResult critical = new ReviewResult("security", ReviewSeverity.CRITICAL, "NAMING", "FileService.java", PositionType.NEW, 0, 0, 5, 10, "Poor naming", "Name could be better", "Rename it");
 
         // Add in reverse order of severity
         AggregatedReport report = aggregator.aggregate(
@@ -99,12 +92,8 @@ class ResultAggregatorTest {
      */
     @Test
     void testDifferentKeysNotDeduplicated() {
-        ReviewResult result1 = new ReviewResult("security", ReviewSeverity.CRITICAL,
-                "SQL_INJECTION", "UserService.java", 10, 15,
-                "SQL Injection", "Risk", "Fix");
-        ReviewResult result2 = new ReviewResult("logic", ReviewSeverity.MAJOR,
-                "NULL_CHECK", "UserService.java", 25, 30,
-                "Null check", "May be null", "Add check");
+        ReviewResult result1 = new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL_INJECTION", "UserService.java", PositionType.NEW, 0, 0, 10, 15, "SQL Injection", "Risk", "Fix");
+        ReviewResult result2 = new ReviewResult("logic", ReviewSeverity.MAJOR, "NULL_CHECK", "UserService.java", PositionType.NEW, 0, 0, 25, 30, "Null check", "May be null", "Add check");
 
         AggregatedReport report = aggregator.aggregate(List.of(result1, result2), "pr-5");
 
@@ -116,14 +105,10 @@ class ResultAggregatorTest {
      */
     @Test
     void testSortingBySeverityThenFileThenLine() {
-        ReviewResult info1 = new ReviewResult("code-style", ReviewSeverity.INFO,
-                "FORMAT", "AFile.java", 1, 5, "Format issue", "Desc", "Fix");
-        ReviewResult critical1 = new ReviewResult("security", ReviewSeverity.CRITICAL,
-                "SECURITY", "BFile.java", 10, 20, "Security issue", "Desc", "Fix");
-        ReviewResult major1 = new ReviewResult("logic", ReviewSeverity.MAJOR,
-                "LOGIC", "AFile.java", 30, 40, "Logic issue", "Desc", "Fix");
-        ReviewResult info2 = new ReviewResult("code-style", ReviewSeverity.INFO,
-                "FORMAT", "AFile.java", 50, 55, "Another format", "Desc", "Fix");
+        ReviewResult info1 = new ReviewResult("code-style", ReviewSeverity.INFO, "FORMAT", "AFile.java", PositionType.NEW, 0, 0, 1, 5, "Format issue", "Desc", "Fix");
+        ReviewResult critical1 = new ReviewResult("security", ReviewSeverity.CRITICAL, "SECURITY", "BFile.java", PositionType.NEW, 0, 0, 10, 20, "Security issue", "Desc", "Fix");
+        ReviewResult major1 = new ReviewResult("logic", ReviewSeverity.MAJOR, "LOGIC", "AFile.java", PositionType.NEW, 0, 0, 30, 40, "Logic issue", "Desc", "Fix");
+        ReviewResult info2 = new ReviewResult("code-style", ReviewSeverity.INFO, "FORMAT", "AFile.java", PositionType.NEW, 0, 0, 50, 55, "Another format", "Desc", "Fix");
 
         AggregatedReport report = aggregator.aggregate(
                 List.of(info1, critical1, major1, info2), "pr-6");
@@ -149,16 +134,11 @@ class ResultAggregatorTest {
      */
     @Test
     void testMixedSeverityCounts() {
-        ReviewResult critical = new ReviewResult("security", ReviewSeverity.CRITICAL,
-                "SQL", "F1.java", 1, 2, "C1", "D", "S");
-        ReviewResult major1 = new ReviewResult("logic", ReviewSeverity.MAJOR,
-                "LOGIC", "F2.java", 3, 4, "M1", "D", "S");
-        ReviewResult major2 = new ReviewResult("architecture", ReviewSeverity.MAJOR,
-                "ARCH", "F3.java", 5, 6, "M2", "D", "S");
-        ReviewResult minor = new ReviewResult("code-style", ReviewSeverity.MINOR,
-                "STYLE", "F4.java", 7, 8, "N1", "D", "S");
-        ReviewResult info = new ReviewResult("code-style", ReviewSeverity.INFO,
-                "FORMAT", "F5.java", 9, 10, "I1", "D", "S");
+        ReviewResult critical = new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL", "F1.java", PositionType.NEW, 0, 0, 1, 2, "C1", "D", "S");
+        ReviewResult major1 = new ReviewResult("logic", ReviewSeverity.MAJOR, "LOGIC", "F2.java", PositionType.NEW, 0, 0, 3, 4, "M1", "D", "S");
+        ReviewResult major2 = new ReviewResult("architecture", ReviewSeverity.MAJOR, "ARCH", "F3.java", PositionType.NEW, 0, 0, 5, 6, "M2", "D", "S");
+        ReviewResult minor = new ReviewResult("code-style", ReviewSeverity.MINOR, "STYLE", "F4.java", PositionType.NEW, 0, 0, 7, 8, "N1", "D", "S");
+        ReviewResult info = new ReviewResult("code-style", ReviewSeverity.INFO, "FORMAT", "F5.java", PositionType.NEW, 0, 0, 9, 10, "I1", "D", "S");
 
         AggregatedReport report = aggregator.aggregate(
                 List.of(critical, major1, major2, minor, info), "pr-7");
@@ -174,12 +154,9 @@ class ResultAggregatorTest {
      */
     @Test
     void testNullFilePathIsHandled() {
-        ReviewResult result1 = new ReviewResult("security", ReviewSeverity.CRITICAL,
-                "SEC", null, 1, 2, "Issue", "Desc", "Fix");
-        ReviewResult result2 = new ReviewResult("logic", ReviewSeverity.MAJOR,
-                "LOGIC", null, 3, 4, "Issue2", "Desc", "Fix");
-        ReviewResult result3 = new ReviewResult("security", ReviewSeverity.CRITICAL,
-                "SEC", null, 1, 2, "Dup", "Desc", "Fix"); // dup of result1
+        ReviewResult result1 = new ReviewResult("security", ReviewSeverity.CRITICAL, "SEC", null, PositionType.NEW, 0, 0, 1, 2, "Issue", "Desc", "Fix");
+        ReviewResult result2 = new ReviewResult("logic", ReviewSeverity.MAJOR, "LOGIC", null, PositionType.NEW, 0, 0, 3, 4, "Issue2", "Desc", "Fix");
+        ReviewResult result3 = new ReviewResult("security", ReviewSeverity.CRITICAL, "SEC", null, PositionType.NEW, 0, 0, 1, 2, "Dup", "Desc", "Fix"); // dup of result1
 
         AggregatedReport report = aggregator.aggregate(
                 List.of(result1, result2, result3), "pr-8");
@@ -194,10 +171,8 @@ class ResultAggregatorTest {
      */
     @Test
     void testSummaryFormat() {
-        ReviewResult r1 = new ReviewResult("security", ReviewSeverity.CRITICAL,
-                "SEC", "File.java", 1, 2, "C1", "D", "S");
-        ReviewResult r2 = new ReviewResult("logic", ReviewSeverity.MAJOR,
-                "LOG", "File2.java", 3, 4, "M1", "D", "S");
+        ReviewResult r1 = new ReviewResult("security", ReviewSeverity.CRITICAL, "SEC", "File.java", PositionType.NEW, 0, 0, 1, 2, "C1", "D", "S");
+        ReviewResult r2 = new ReviewResult("logic", ReviewSeverity.MAJOR, "LOG", "File2.java", PositionType.NEW, 0, 0, 3, 4, "M1", "D", "S");
 
         AggregatedReport report = aggregator.aggregate(List.of(r1, r2), "pr-9");
 

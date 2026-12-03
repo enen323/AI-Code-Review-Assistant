@@ -89,8 +89,11 @@ public class FalsePositiveFilter {
                     newSeverity,
                     result.category(),
                     result.filePath(),
-                    result.lineStart(),
-                    result.lineEnd(),
+                    result.positionType(),
+                    result.oldLineStart(),
+                    result.oldLineEnd(),
+                    result.newLineStart(),
+                    result.newLineEnd(),
                     result.title(),
                     result.description() + " [auto-downgraded due to historical false-positive rate]",
                     result.suggestion()

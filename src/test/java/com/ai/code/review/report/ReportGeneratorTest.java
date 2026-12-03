@@ -2,6 +2,7 @@ package com.ai.code.review.report;
 
 import com.ai.code.review.contract.AggregatedReport;
 import com.ai.code.review.contract.ReviewResult;
+import com.ai.code.review.contract.PositionType;
 import com.ai.code.review.contract.ReviewSeverity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,18 +29,9 @@ class ReportGeneratorTest {
     @Test
     void testGenerateMarkdownIncludesAllSections() {
         List<ReviewResult> results = List.of(
-                new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL_INJECTION",
-                        "src/main/java/UserService.java", 42, 45,
-                        "SQL Injection risk", "User input is not sanitized",
-                        "Use prepared statements"),
-                new ReviewResult("logic", ReviewSeverity.MAJOR, "NULL_CHECK",
-                        "src/main/java/UserService.java", 100, 105,
-                        "Null pointer risk", "Method may return null",
-                        "Add @NotNull annotation"),
-                new ReviewResult("code-style", ReviewSeverity.MINOR, "NAMING",
-                        "src/main/java/Config.java", 10, 10,
-                        "Poor variable name", "Variable 'x' is not descriptive",
-                        "Rename to 'configValue'")
+                new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL_INJECTION", "src/main/java/UserService.java", PositionType.NEW, 0, 0, 42, 45, "SQL Injection risk", "User input is not sanitized", "Use prepared statements"),
+                new ReviewResult("logic", ReviewSeverity.MAJOR, "NULL_CHECK", "src/main/java/UserService.java", PositionType.NEW, 0, 0, 100, 105, "Null pointer risk", "Method may return null", "Add @NotNull annotation"),
+                new ReviewResult("code-style", ReviewSeverity.MINOR, "NAMING", "src/main/java/Config.java", PositionType.NEW, 0, 0, 10, 10, "Poor variable name", "Variable 'x' is not descriptive", "Rename to 'configValue'")
         );
 
         AggregatedReport report = new AggregatedReport(
@@ -107,12 +99,9 @@ class ReportGeneratorTest {
     @Test
     void testSummaryCountsAreAccurate() {
         List<ReviewResult> results = List.of(
-                new ReviewResult("security", ReviewSeverity.CRITICAL, "SEC",
-                        "F1.java", 1, 2, "C1", "D", "S"),
-                new ReviewResult("logic", ReviewSeverity.MAJOR, "LOG",
-                        "F2.java", 3, 4, "M1", "D", "S"),
-                new ReviewResult("code-style", ReviewSeverity.INFO, "STYLE",
-                        "F3.java", 5, 6, "I1", "D", "S")
+                new ReviewResult("security", ReviewSeverity.CRITICAL, "SEC", "F1.java", PositionType.NEW, 0, 0, 1, 2, "C1", "D", "S"),
+                new ReviewResult("logic", ReviewSeverity.MAJOR, "LOG", "F2.java", PositionType.NEW, 0, 0, 3, 4, "M1", "D", "S"),
+                new ReviewResult("code-style", ReviewSeverity.INFO, "STYLE", "F3.java", PositionType.NEW, 0, 0, 5, 6, "I1", "D", "S")
         );
 
         AggregatedReport report = new AggregatedReport(
@@ -136,12 +125,9 @@ class ReportGeneratorTest {
     @Test
     void testFindingsGroupedByFile() {
         List<ReviewResult> results = List.of(
-                new ReviewResult("security", ReviewSeverity.CRITICAL, "SEC",
-                        "FileA.java", 1, 2, "C1", "Desc", "Fix"),
-                new ReviewResult("logic", ReviewSeverity.MAJOR, "LOG",
-                        "FileB.java", 3, 4, "M1", "Desc", "Fix"),
-                new ReviewResult("code-style", ReviewSeverity.INFO, "STYLE",
-                        "FileA.java", 5, 6, "I1", "Desc", "Fix")
+                new ReviewResult("security", ReviewSeverity.CRITICAL, "SEC", "FileA.java", PositionType.NEW, 0, 0, 1, 2, "C1", "Desc", "Fix"),
+                new ReviewResult("logic", ReviewSeverity.MAJOR, "LOG", "FileB.java", PositionType.NEW, 0, 0, 3, 4, "M1", "Desc", "Fix"),
+                new ReviewResult("code-style", ReviewSeverity.INFO, "STYLE", "FileA.java", PositionType.NEW, 0, 0, 5, 6, "I1", "Desc", "Fix")
         );
 
         AggregatedReport report = new AggregatedReport(
@@ -166,12 +152,9 @@ class ReportGeneratorTest {
     @Test
     void testAgentSummaryCounts() {
         List<ReviewResult> results = List.of(
-                new ReviewResult("security", ReviewSeverity.CRITICAL, "SEC",
-                        "F.java", 1, 2, "C1", "D", "F"),
-                new ReviewResult("security", ReviewSeverity.MAJOR, "SEC2",
-                        "F.java", 3, 4, "C2", "D", "F"),
-                new ReviewResult("logic", ReviewSeverity.MINOR, "LOG",
-                        "F.java", 5, 6, "L1", "D", "F")
+                new ReviewResult("security", ReviewSeverity.CRITICAL, "SEC", "F.java", PositionType.NEW, 0, 0, 1, 2, "C1", "D", "F"),
+                new ReviewResult("security", ReviewSeverity.MAJOR, "SEC2", "F.java", PositionType.NEW, 0, 0, 3, 4, "C2", "D", "F"),
+                new ReviewResult("logic", ReviewSeverity.MINOR, "LOG", "F.java", PositionType.NEW, 0, 0, 5, 6, "L1", "D", "F")
         );
 
         AggregatedReport report = new AggregatedReport(

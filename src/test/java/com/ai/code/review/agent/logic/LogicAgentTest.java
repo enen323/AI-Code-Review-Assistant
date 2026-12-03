@@ -5,8 +5,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -14,9 +17,12 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 /**
- * Tests for LogicAgent verifying prompt construction, LLM interaction, and result parsing.
+ * Tests for LogicAgent verifying prompt construction, LLM interaction, and
+ * centralized validation.
  */
 class LogicAgentTest {
+
+    private static final String FILE_PATH = "src/main/java/com/example/OrderService.java";
 
     private ChatClient chatClient;
     private ChatClient.ChatClientRequestSpec requestSpec;
@@ -33,47 +39,31 @@ class LogicAgentTest {
         systemSpec = mock(ChatClient.PromptSystemSpec.class);
         userSpec = mock(ChatClient.PromptUserSpec.class);
 
-        // Chain: prompt() -> ChatClientRequestSpec
         when(chatClient.prompt()).thenReturn(requestSpec);
-
-        // Chain: system(consumer) executes consumer then returns requestSpec
         when(requestSpec.system(any(Consumer.class))).thenAnswer(invocation -> {
             Consumer<ChatClient.PromptSystemSpec> consumer = invocation.getArgument(0);
             consumer.accept(systemSpec);
             return requestSpec;
         });
-
-        // Chain: user(consumer) executes consumer then returns requestSpec
         when(requestSpec.user(any(Consumer.class))).thenAnswer(invocation -> {
             Consumer<ChatClient.PromptUserSpec> consumer = invocation.getArgument(0);
             consumer.accept(userSpec);
             return requestSpec;
         });
-
-        // Chain: call() -> CallResponseSpec, content() -> String
         when(requestSpec.call()).thenReturn(callSpec);
-
-        // Stub PromptSystemSpec.text() to return itself
         when(systemSpec.text(anyString())).thenReturn(systemSpec);
-        // Stub PromptUserSpec.text() to return itself
         when(userSpec.text(anyString())).thenReturn(userSpec);
     }
 
-    /**
-     * Tests that the logic agent returns a ReviewResult with the correct agent type.
-     */
     @Test
     void testAgentTypeIsLogic() {
         LogicAgent agent = new LogicAgent(chatClient);
         assertEquals("logic", agent.getAgentType());
     }
 
-    /**
-     * Tests that the logic agent correctly parses the LLM response into a ReviewResult.
-     */
     @Test
     void testReviewReturnsParsedResult() {
-        String jsonResponse = """
+        when(callSpec.content()).thenReturn("""
                 {
                     "results": [{
                         "severity": "MAJOR",
@@ -86,174 +76,101 @@ class LogicAgentTest {
                         "suggestion": "Add null check before dereferencing user object."
                     }]
                 }
-                """;
-        when(callSpec.content()).thenReturn(jsonResponse);
+                """);
 
         LogicAgent agent = new LogicAgent(chatClient);
-        CodeContext context = createSampleContext("pr-1");
-        List<ReviewResult> results = agent.review(context);
+        List<ReviewResult> results = agent.review(input(createSampleContext("pr-1")));
 
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
+        assertEquals(1, results.size());
         ReviewResult result = results.getFirst();
         assertEquals("logic", result.agentId());
         assertEquals(ReviewSeverity.MAJOR, result.severity());
         assertEquals("null-pointer", result.category());
-        assertEquals("src/main/java/com/example/OrderService.java", result.filePath());
-        assertEquals(25, result.lineStart());
-        assertEquals(25, result.lineEnd());
-        assertEquals("Null Pointer Risk", result.title());
-        assertTrue(result.description().contains("null check"));
-        assertTrue(result.suggestion().contains("null check"));
+        assertEquals(FILE_PATH, result.filePath());
+        assertEquals(25, result.newLineStart());
+        assertEquals(25, result.newLineEnd());
     }
 
-    /**
-     * Tests that the system prompt contains logic/bug-related instructions.
-     */
     @Test
     void testSystemPromptContainsBugDetectionContext() {
-        when(callSpec.content()).thenReturn(createEmptyReviewJson());
+        when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        LogicAgent agent = new LogicAgent(chatClient);
-        agent.review(createSampleContext("pr-2"));
+        new LogicAgent(chatClient).review(input(createSampleContext("pr-2")));
 
         verify(systemSpec).text(argThat((String prompt) ->
-                prompt.contains("bug") &&
-                prompt.contains("Null Pointer") &&
-                prompt.contains("Off-by-One") &&
-                prompt.contains("Race Conditions")
-        ));
+                prompt.contains("bug")
+                        && prompt.contains("Null Pointer")
+                        && prompt.contains("Off-by-One")
+                        && prompt.contains("Race Conditions")));
     }
 
-    /**
-     * Tests that the user prompt includes the code context.
-     */
     @Test
     void testUserPromptContainsCodeContext() {
-        when(callSpec.content()).thenReturn(createEmptyReviewJson());
+        when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        LogicAgent agent = new LogicAgent(chatClient);
-        CodeContext context = createSampleContext("pr-3");
-        agent.review(context);
+        new LogicAgent(chatClient).review(input(createSampleContext("pr-3")));
 
         verify(userSpec).text(argThat((String prompt) ->
-                prompt.contains("pr-3") &&
-                prompt.contains("Changed Files")
-        ));
+                prompt.contains("pr-3") && prompt.contains("Changed Files")));
     }
 
-    /**
-     * Tests that LLM failure returns a graceful error result.
-     */
     @Test
-    void testLlmFailureReturnsGracefulError() {
+    void testHallucinatedPathIsDropped() {
+        when(callSpec.content()).thenReturn("""
+                {
+                    "results": [{
+                        "severity": "MAJOR",
+                        "category": "null-pointer",
+                        "filePath": "src/main/java/com/example/Missing.java",
+                        "newLineStart": 1,
+                        "newLineEnd": 1,
+                        "title": "t",
+                        "description": "d",
+                        "suggestion": "s"
+                    }]
+                }
+                """);
+
+        List<ReviewResult> results = new LogicAgent(chatClient).review(input(createSampleContext("pr-4")));
+
+        assertTrue(results.isEmpty());
+    }
+
+    @Test
+    void testLlmFailurePropagatesToOrchestrator() {
         when(callSpec.content()).thenThrow(new RuntimeException("LLM API error"));
 
         LogicAgent agent = new LogicAgent(chatClient);
-        CodeContext context = createSampleContext("pr-4");
-        List<ReviewResult> results = agent.review(context);
+        ReviewInput input = input(createSampleContext("pr-5"));
 
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
-        ReviewResult result = results.getFirst();
-        assertEquals("logic", result.agentId());
-        assertEquals(ReviewSeverity.INFO, result.severity());
-        assertTrue(result.title().contains("failed") || result.title().contains("Failed"));
+        RuntimeException error = assertThrows(RuntimeException.class, () -> agent.review(input));
+        assertTrue(error.getMessage().contains("LLM API error"));
     }
 
-    /**
-     * Tests that the agent handles empty code context.
-     */
     @Test
-    void testEmptyCodeContext() {
-        when(callSpec.content()).thenReturn(createEmptyReviewJson());
+    void testEmptyLlmResultsReturnNoFindings() {
+        when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        LogicAgent agent = new LogicAgent(chatClient);
-        CodeContext emptyContext = new CodeContext("pr-empty", List.of(), List.of(), null, null, null, null, false, List.of());
-        List<ReviewResult> results = agent.review(emptyContext);
+        List<ReviewResult> results = new LogicAgent(chatClient).review(input(createSampleContext("pr-6")));
 
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
-        assertEquals("logic", results.getFirst().agentId());
+        assertTrue(results.isEmpty());
     }
 
-    /**
-     * Tests MINOR severity result parsing.
-     */
-    @Test
-    void testMinorSeverityResult() {
-        String jsonResponse = """
-                {
-                    "results": [{
-                        "severity": "MINOR",
-                        "category": "off-by-one",
-                        "filePath": "src/main/java/com/example/OrderService.java",
-                        "newLineStart": 12,
-                        "newLineEnd": 14,
-                        "title": "Off-by-One Error",
-                        "description": "Loop condition uses <= instead of < causing array index out of bounds.",
-                        "suggestion": "Change <= to < in loop condition."
-                    }]
-                }
-                """;
-        when(callSpec.content()).thenReturn(jsonResponse);
-
-        LogicAgent agent = new LogicAgent(chatClient);
-        List<ReviewResult> results = agent.review(createSampleContext("pr-5"));
-
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
-        ReviewResult result = results.getFirst();
-        assertEquals(ReviewSeverity.MINOR, result.severity());
-        assertEquals("off-by-one", result.category());
+    private static ReviewInput input(CodeContext context) {
+        return new ReviewInput(context,
+                new StaticAnalysisReport(ToolExecutionStatus.SUCCESS, List.of(), List.of(), Duration.ZERO));
     }
 
-    /**
-     * Tests CRITICAL severity result parsing.
-     */
-    @Test
-    void testCriticalSeverityResult() {
-        String jsonResponse = """
-                {
-                    "results": [{
-                        "severity": "CRITICAL",
-                        "category": "race-condition",
-                        "filePath": "src/main/java/com/example/OrderService.java",
-                        "newLineStart": 5,
-                        "newLineEnd": 10,
-                        "title": "Race Condition",
-                        "description": "Shared counter incremented without synchronization.",
-                        "suggestion": "Use AtomicInteger or synchronized block."
-                    }]
-                }
-                """;
-        when(callSpec.content()).thenReturn(jsonResponse);
-
-        LogicAgent agent = new LogicAgent(chatClient);
-        List<ReviewResult> results = agent.review(createSampleContext("pr-6"));
-
-        assertNotNull(results);
-        assertFalse(results.isEmpty());
-        ReviewResult result = results.getFirst();
-        assertEquals(ReviewSeverity.CRITICAL, result.severity());
-        assertEquals("race-condition", result.category());
-    }
-
-    /**
-     * Creates a sample code context for testing.
-     */
-    private CodeContext createSampleContext(String prId) {
+    private static CodeContext createSampleContext(String prId) {
+        String content = lines(50);
         ChangedFile changedFile = new ChangedFile(
-                "src/main/java/com/example/OrderService.java",
-                ChangeType.MODIFIED, 3, 1, "diff content here");
+                FILE_PATH, FILE_PATH, ChangeType.MODIFIED,
+                3, 1, "diff content here", content, content, false);
         DiffBlock diffBlock = new DiffBlock(
-                "src/main/java/com/example/OrderService.java",
-                23, 25, 3, 5,
+                FILE_PATH, 23, 25, 3, 5,
                 "@@ -23,3 +25,5 @@",
                 List.of(new DiffLine(LineType.CONTEXT, 0, 0, " public void processOrder(Order order) {"),
-                        new DiffLine(LineType.CONTEXT, 0, 0, "   User user = getUser(order.getUserId());"),
-                        new DiffLine(LineType.CONTEXT, 0, 0, "+  user.sendNotification();"),
-                        new DiffLine(LineType.CONTEXT, 0, 0, " }")));
+                        new DiffLine(LineType.CONTEXT, 0, 0, "+  user.sendNotification();")));
         return new CodeContext(
                 prId,
                 List.of(changedFile),
@@ -266,22 +183,16 @@ class LogicAgentTest {
                 List.of());
     }
 
-    /**
-     * Creates a JSON response indicating no issues found.
-     */
-    private String createEmptyReviewJson() {
+    private static String lines(int count) {
+        return IntStream.rangeClosed(1, count)
+                .mapToObj(i -> "line " + i)
+                .collect(Collectors.joining("\n"));
+    }
+
+    private static String emptyReviewJson() {
         return """
                 {
-                    "results": [{
-                        "severity": "INFO",
-                        "category": "logic-review",
-                        "filePath": "",
-                        "newLineStart": 0,
-                        "newLineEnd": 0,
-                        "title": "No logic issues found",
-                        "description": "No issues detected.",
-                        "suggestion": ""
-                    }]
+                    "results": []
                 }
                 """;
     }
