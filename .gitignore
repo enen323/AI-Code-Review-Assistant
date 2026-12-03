@@ -4,11 +4,13 @@ target/
 *.war
 *.log
 .idea/
+.codegraph/
 *.iml
 .vscode/
 .settings/
 .project
 .classpath
+.factorypath
 .env
 application-local.yml
 # Docker files (keep locally, not committed)
@@ -21,3 +23,5 @@ application-secrets.yml
 **/node_modules/
 .DS_Store
 Thumbs.db
+# Local project planning documents
+docs/
