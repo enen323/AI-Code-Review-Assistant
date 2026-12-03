@@ -103,6 +103,7 @@ public class RelatedFileResolver {
                 }
                 ImportRef ref = parseImport(imp);
                 coveredByImport.add(ref.topLevelType);
+                coveredByImport.add(finalSegment(imp));
                 resolveReference(sourcePath, ref.packageName, ref.topLevelType,
                         DependencyEdgeType.IMPORT, imp, typeIndex, workspace,
                         related, edges, diagnostics, maxFiles, true);
@@ -224,6 +225,11 @@ public class RelatedFileResolver {
     private static String topLevelSegment(String name) {
         int dot = name.indexOf('.');
         return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    private static String finalSegment(String qualified) {
+        int dot = qualified.lastIndexOf('.');
+        return dot >= 0 ? qualified.substring(dot + 1) : qualified;
     }
 
     private static String key(String pkg, String type) {

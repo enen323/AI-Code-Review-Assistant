@@ -195,6 +195,33 @@ class RelatedFileResolverTest {
         assertEquals("module-a/src/main/java/a/Outer.java", resolution.edges().iterator().next().target());
     }
 
+    @Test
+    void nestedImportDoesNotResolveSimpleUsageToUnrelatedSamePackageType() throws IOException {
+        write("a/Outer.java", "package a;\npublic class Outer { public static class Inner {} }\n");
+        write("a/Inner.java", "package a;\npublic class Inner {}\n");
+        write("a/Service.java",
+                "package a;\nimport a.Outer.Inner;\npublic class Service { Inner inner; }\n");
+
+        SourceWorkspace workspace = workspace("a/Outer.java", "a/Inner.java", "a/Service.java");
+        ChangedFile service = changed("a/Service.java",
+                "package a;\nimport a.Outer.Inner;\npublic class Service { Inner inner; }\n");
+
+        RelatedFileResolver.Resolution resolution = resolver.resolve(context(workspace, service), 20);
+
+        assertEquals(1, resolution.relatedFiles().size());
+        assertEquals("a/Outer.java", resolution.relatedFiles().get(0).filePath());
+        assertEquals(DependencyEdgeType.IMPORT, resolution.relatedFiles().get(0).relation());
+        assertEquals(1, resolution.edges().size());
+        var edge = resolution.edges().iterator().next();
+        assertEquals("a/Outer.java", edge.target());
+        assertEquals(DependencyEdgeType.IMPORT, edge.type());
+        assertFalse(resolution.relatedFiles().stream().anyMatch(r -> r.filePath().equals("a/Inner.java")),
+                "must not resolve the simple usage to an unrelated same-package type");
+        assertTrue(resolution.diagnostics().stream().noneMatch(d -> d.contains("'Inner'")),
+                "no unresolved diagnostic expected for the covered simple usage, got: "
+                        + resolution.diagnostics());
+    }
+
     private SourceWorkspace workspace(String... files) {
         return new SourceWorkspace(root, "source-sha", "target-sha",
                 com.ai.code.review.contract.BuildSystem.MAVEN, List.of(files));
