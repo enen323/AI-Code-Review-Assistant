@@ -44,6 +44,10 @@ public class GitLabMergeRequestController {
             @RequestHeader("X-Gitlab-Token") String token,
             @RequestBody String payload) {
 
+        if (webhookSecret == null || webhookSecret.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
         if (!constantTimeEquals(token, webhookSecret)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }

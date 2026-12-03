@@ -187,7 +187,7 @@ class GitLabScmClientTest {
         RecordedRequest request = requests.get(0);
         assertEquals("GET", request.method());
         assertEquals("/api/v4/projects/123/repository/compare", request.path());
-        assertEquals("from=target-sha&to=source-sha&straight=true", request.query());
+        assertEquals("from=target-sha&to=source-sha", request.query());
     }
 
     @Test
@@ -211,8 +211,8 @@ class GitLabScmClientTest {
         assertEquals("src/A.java", files.get(0).newPath());
         assertEquals("src/B.java", files.get(1).newPath());
         assertEquals(2, requests.size());
-        assertEquals("from=target-sha&to=source-sha&straight=true", requests.get(0).query());
-        assertEquals("from=target-sha&to=source-sha&straight=true&page=2", requests.get(1).query());
+        assertEquals("from=target-sha&to=source-sha", requests.get(0).query());
+        assertEquals("from=target-sha&to=source-sha&page=2", requests.get(1).query());
     }
 
     @Test
@@ -380,6 +380,29 @@ class GitLabScmClientTest {
         assertEquals(2, requests.size());
         assertEquals("/api/v4/projects/123/merge_requests/42/notes", requests.get(0).path());
         assertEquals("per_page=100&page=1", requests.get(0).query());
+        assertEquals("per_page=100&page=2", requests.get(1).query());
+    }
+
+    @Test
+    void findCommentByMarkerFollowsUrlShapedNextPage() throws Exception {
+        dispatcher = r -> {
+            if (r.query().contains("&page=1")) {
+                return new ResponseSpec(200, "application/json", """
+                        [{"id":1,"body":"irrelevant note"}]
+                        """.getBytes(StandardCharsets.UTF_8),
+                        Map.of("X-Next-Page", List.of(baseUrl
+                                + "/api/v4/projects/123/merge_requests/42/notes?per_page=100&page=2")));
+            }
+            return json(200, """
+                    [{"id":3,"body":"finding marker here","discussion_id":"d3","position":{"head_sha":"source-sha"}}]
+                    """);
+        };
+
+        Optional<PublishedComment> found = client.findCommentByMarker("123", 42, "marker");
+
+        assertTrue(found.isPresent());
+        assertEquals("3", found.get().noteId());
+        assertEquals(2, requests.size());
         assertEquals("per_page=100&page=2", requests.get(1).query());
     }
 

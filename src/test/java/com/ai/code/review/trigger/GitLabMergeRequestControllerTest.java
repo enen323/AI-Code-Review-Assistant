@@ -64,6 +64,22 @@ class GitLabMergeRequestControllerTest {
     }
 
     @Test
+    void blankConfiguredSecretRejectsEvenBlankToken() throws Exception {
+        ApplicationEventPublisher blankPublisher = mock(ApplicationEventPublisher.class);
+        GitLabMergeRequestController controller =
+                new GitLabMergeRequestController(blankPublisher, "");
+        MockMvc blankSecretMockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        blankSecretMockMvc.perform(post("/webhook/gitlab/mr")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Gitlab-Token", "")
+                        .content(payload("open", 123L, "group/project", 42, "top-sha", "attr-sha")))
+                .andExpect(status().isUnauthorized());
+
+        verify(blankPublisher, never()).publishEvent(any());
+    }
+
+    @Test
     void openActionPublishesEventAndReturns202() throws Exception {
         mockMvc.perform(post("/webhook/gitlab/mr")
                         .contentType(MediaType.APPLICATION_JSON)

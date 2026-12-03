@@ -53,9 +53,13 @@ class ReviewEventStateRepositoryTest {
     }
 
     @Test
-    void duplicateInProgressShaReturnsFalse() {
+    void secondClaimOnExistingRowCompletesWithoutException() {
         assertTrue(repository.claim("repo", 42, "sha-a", () -> "sha-a"));
+        // The second claim re-enters the upsert path for an existing row. A naive
+        // INSERT + swallow would abort the surrounding transaction on PostgreSQL
+        // (H2 does not reproduce this), so this guards the savepoint recovery.
         assertFalse(repository.claim("repo", 42, "sha-a", () -> "sha-a"));
+        assertState("repo", 42, "sha-a", ReviewEventState.IN_PROGRESS);
     }
 
     @Test

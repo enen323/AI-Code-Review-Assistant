@@ -94,7 +94,7 @@ public class GitLabScmClient implements ScmClient {
                 page -> "/api/v4/projects/" + encode(repositoryId)
                         + "/repository/compare?from=" + encode(targetSha)
                         + "&to=" + encode(sourceSha)
-                        + "&straight=true" + (page == 1 ? "" : "&page=" + page));
+                        + (page == 1 ? "" : "&page=" + page));
 
         for (String body : bodies) {
             for (JsonNode diff : parse(body).path("diffs")) {
@@ -236,8 +236,31 @@ public class GitLabScmClient implements ScmClient {
             if (next.isBlank()) {
                 return bodies;
             }
-            page = Integer.parseInt(next);
+            page = nextPageNumber(next);
         }
+    }
+
+    private int nextPageNumber(String next) {
+        // GitLab may return a bare page number ("2") or a full/relative URL.
+        try {
+            return Integer.parseInt(next.trim());
+        } catch (NumberFormatException e) {
+            return pageFromUrl(next);
+        }
+    }
+
+    private int pageFromUrl(String next) {
+        int queryStart = next.indexOf('?');
+        if (queryStart < 0) {
+            throw new IllegalStateException("Unrecognized X-Next-Page header: " + next);
+        }
+        for (String pair : next.substring(queryStart + 1).split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && "page".equals(pair.substring(0, eq))) {
+                return Integer.parseInt(pair.substring(eq + 1));
+            }
+        }
+        throw new IllegalStateException("X-Next-Page header has no page parameter: " + next);
     }
 
     private ChangedFile mapDiff(JsonNode diff) {

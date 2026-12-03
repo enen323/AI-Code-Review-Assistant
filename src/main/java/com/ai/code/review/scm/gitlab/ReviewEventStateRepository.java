@@ -2,10 +2,13 @@ package com.ai.code.review.scm.gitlab;
 
 import com.ai.code.review.contract.ReviewEventState;
 import com.ai.code.review.contract.ReviewEventStore;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.util.function.Supplier;
 
 /**
@@ -78,15 +81,27 @@ public class ReviewEventStateRepository implements ReviewEventStore {
     }
 
     private void ensureRow(String repositoryId, int mergeRequestId) {
-        try {
-            jdbcTemplate.update(
+        jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
+            Savepoint savepoint = connection.setSavepoint();
+            try (PreparedStatement statement = connection.prepareStatement(
                     "INSERT INTO review_event_state "
                             + "(repository_id, merge_request_id, source_sha, status, created_at, updated_at) "
-                            + "VALUES (?, ?, NULL, NULL, NOW(), NOW())",
-                    repositoryId, mergeRequestId);
-        } catch (DuplicateKeyException ignored) {
-            // Row already exists; the subsequent FOR UPDATE read takes over.
-        }
+                            + "VALUES (?, ?, NULL, NULL, NOW(), NOW())")) {
+                statement.setString(1, repositoryId);
+                statement.setInt(2, mergeRequestId);
+                statement.executeUpdate();
+            } catch (SQLException e) {
+                if (!"23505".equals(e.getSQLState())) {
+                    throw e;
+                }
+                // Unique-constraint violation. A plain INSERT would abort the whole
+                // transaction on PostgreSQL, so recover via savepoint and continue to FOR UPDATE.
+                connection.rollback(savepoint);
+            } finally {
+                connection.releaseSavepoint(savepoint);
+            }
+            return null;
+        });
     }
 
     private RowState lockRow(String repositoryId, int mergeRequestId) {
