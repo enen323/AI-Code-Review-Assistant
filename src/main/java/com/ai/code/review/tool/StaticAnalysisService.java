@@ -48,6 +48,9 @@ public class StaticAnalysisService implements StaticAnalysisTool {
         } catch (SandboxUnavailableException e) {
             return new ToolExecutionResult(ToolExecutionStatus.SANDBOX_UNAVAILABLE, List.of(),
                     List.of(e.getMessage()), elapsed(startedAt));
+        } catch (RuntimeException e) {
+            return new ToolExecutionResult(ToolExecutionStatus.FAILED, List.of(),
+                    List.of("static analysis failed unexpectedly: " + e), elapsed(startedAt));
         }
     }
 

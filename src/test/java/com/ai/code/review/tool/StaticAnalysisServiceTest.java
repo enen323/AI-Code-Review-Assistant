@@ -9,6 +9,7 @@ import com.ai.code.review.contract.ToolFinding;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -20,21 +21,23 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Tests for {@link StaticAnalysisService}: status mapping, diagnostics, and the
- * one-analysis-per-workspace budget, using a fake sandbox so no Docker is needed.
+ * Tests for {@link StaticAnalysisService}: status mapping, diagnostics, per-module
+ * report collection, and the one-analysis-per-workspace budget, using a fake
+ * sandbox so no Docker is needed.
  */
 class StaticAnalysisServiceTest {
 
     private static final ToolLimits LIMITS = new ToolLimits(
             Duration.ofMinutes(5), Duration.ofMinutes(5), "sandbox:test",
             null, 512L * 1024 * 1024, 1.0, 64);
-    private static final String CONTAINER_WORKSPACE = "/workspace";
+    private static final String FOO = "src/main/java/com/example/Foo.java";
+    private static final String FOO_IN_CONTAINER = "/workspace/" + FOO;
 
     @TempDir
     Path workspaceRoot;
 
     @Test
-    void returnsUnsupportedWithoutCallingDockerForNonMavenWorkspace() throws Exception {
+    void returnsUnsupportedWithoutCallingDockerForNonMavenWorkspace() {
         FakeSandbox sandbox = new FakeSandbox();
         ToolExecutionResult result = service(sandbox).analyze(
                 new SourceWorkspace(workspaceRoot, "s", "t", BuildSystem.OTHER, List.of()));
@@ -90,9 +93,9 @@ class StaticAnalysisServiceTest {
                 return new SandboxResult(0, "", "", false);
             }
             if (isSpotBugs(command)) {
-                writeSpotBugsReport(root, command, "1");
+                writeSpotBugsReport(root, "1", "com/example/Foo.java");
             } else {
-                writeCheckstyleReport(root, command);
+                writeCheckstyleReport(root, FOO_IN_CONTAINER);
             }
             return new SandboxResult(0, "", "", false);
         };
@@ -108,13 +111,93 @@ class StaticAnalysisServiceTest {
     }
 
     @Test
+    void collectsFindingsFromEveryModuleReport() throws Exception {
+        FakeSandbox sandbox = new FakeSandbox();
+        sandbox.responder = (root, command) -> {
+            if (isCompile(command)) {
+                return new SandboxResult(0, "", "", false);
+            }
+            if (isSpotBugs(command)) {
+                writeSpotBugsReport(root.resolve("module-a"), "2", "a/Service.java");
+                writeSpotBugsReport(root.resolve("module-b"), "2", "b/Service.java");
+            } else {
+                writeCheckstyleReport(root.resolve("module-a"), "/workspace/module-a/src/main/java/a/Service.java");
+                writeCheckstyleReport(root.resolve("module-b"), "/workspace/module-b/src/main/java/b/Service.java");
+            }
+            return new SandboxResult(0, "", "", false);
+        };
+
+        ToolExecutionResult result = service(sandbox).analyze(multiModuleWorkspace());
+
+        assertEquals(ToolExecutionStatus.SUCCESS, result.status(), result.diagnostics().toString());
+        assertEquals(4, result.findings().size());
+        assertEquals(List.of(
+                        "module-a/src/main/java/a/Service.java",
+                        "module-b/src/main/java/b/Service.java"),
+                result.findings().stream()
+                        .filter(finding -> finding.tool().equals("spotbugs"))
+                        .map(ToolFinding::filePath)
+                        .sorted()
+                        .toList());
+        assertEquals(2, result.findings().stream()
+                .filter(finding -> finding.tool().equals("checkstyle"))
+                .map(ToolFinding::filePath)
+                .distinct()
+                .count());
+    }
+
+    @Test
+    void ignoresReportsThatExistedBeforeTheRun() throws Exception {
+        SourceWorkspace workspace = mavenWorkspace();
+        // The reviewed repository ships crafted reports; they must never be parsed as this run's output.
+        writeSpotBugsReport(workspaceRoot, "2", "com/example/Foo.java");
+        writeCheckstyleReport(workspaceRoot, FOO_IN_CONTAINER);
+        FakeSandbox sandbox = new FakeSandbox();
+        sandbox.responder = (root, command) -> new SandboxResult(0, "", "", false);
+
+        ToolExecutionResult result = service(sandbox).analyze(workspace);
+
+        assertEquals(ToolExecutionStatus.FAILED, result.status(), result.diagnostics().toString());
+        assertTrue(result.findings().isEmpty(), result.findings().toString());
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.startsWith("spotbugs produced no report")),
+                result.diagnostics().toString());
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.startsWith("checkstyle produced no report")),
+                result.diagnostics().toString());
+    }
+
+    @Test
+    void failsToolOnNonZeroExitWithEmptyReport() throws Exception {
+        FakeSandbox sandbox = new FakeSandbox();
+        sandbox.responder = (root, command) -> {
+            if (isCompile(command)) {
+                return new SandboxResult(0, "", "", false);
+            }
+            if (isSpotBugs(command)) {
+                writeEmptySpotBugsReport(root);
+            } else {
+                writeEmptyCheckstyleReport(root);
+            }
+            return new SandboxResult(1, "", "[ERROR] tool failed", false);
+        };
+
+        ToolExecutionResult result = service(sandbox).analyze(mavenWorkspace());
+
+        assertEquals(ToolExecutionStatus.FAILED, result.status(), result.diagnostics().toString());
+        assertTrue(result.findings().isEmpty());
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.startsWith("spotbugs failed with exit code 1")),
+                result.diagnostics().toString());
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.startsWith("checkstyle failed with exit code 1")),
+                result.diagnostics().toString());
+    }
+
+    @Test
     void returnsPartialWithDiagnosticsWhenCompileFailsButCheckstyleStillRuns() throws Exception {
         FakeSandbox sandbox = new FakeSandbox();
         sandbox.responder = (root, command) -> {
             if (isCompile(command)) {
                 return new SandboxResult(1, "", "[ERROR] cannot find symbol", false);
             }
-            writeCheckstyleReport(root, command);
+            writeCheckstyleReport(root, FOO_IN_CONTAINER);
             return new SandboxResult(1, "", "", false);
         };
 
@@ -145,6 +228,21 @@ class StaticAnalysisServiceTest {
     }
 
     @Test
+    void returnsFailedWhenACollaboratorThrowsUncheckedException() throws Exception {
+        FakeSandbox sandbox = new FakeSandbox();
+        sandbox.responder = (root, command) -> {
+            throw new IllegalStateException("sandbox exploded");
+        };
+
+        ToolExecutionResult result = service(sandbox).analyze(mavenWorkspace());
+
+        assertEquals(ToolExecutionStatus.FAILED, result.status());
+        assertTrue(result.findings().isEmpty());
+        assertTrue(result.diagnostics().stream().anyMatch(d -> d.contains("sandbox exploded")),
+                result.diagnostics().toString());
+    }
+
+    @Test
     void marksTimedOutToolAsFailedWithDiagnostic() throws Exception {
         FakeSandbox sandbox = new FakeSandbox();
         sandbox.responder = (root, command) -> {
@@ -152,7 +250,7 @@ class StaticAnalysisServiceTest {
                 return new SandboxResult(0, "", "", false);
             }
             if (isSpotBugs(command)) {
-                writeSpotBugsReport(root, command, "2");
+                writeSpotBugsReport(root, "2", "com/example/Foo.java");
                 return new SandboxResult(0, "", "", false);
             }
             return new SandboxResult(-1, "", "", true);
@@ -174,9 +272,9 @@ class StaticAnalysisServiceTest {
                 return new SandboxResult(0, "", "", false);
             }
             if (isSpotBugs(command)) {
-                writeSpotBugsReport(root, command, "3");
+                writeSpotBugsReport(root, "3", "com/example/Foo.java");
             } else {
-                writeCheckstyleReport(root, command);
+                writeCheckstyleReport(root, FOO_IN_CONTAINER);
             }
             return new SandboxResult(0, "", "", false);
         };
@@ -198,7 +296,22 @@ class StaticAnalysisServiceTest {
         Files.writeString(source.resolve("Foo.java"), "class Foo {}");
         Files.writeString(source.resolve("Bar.java"), "class Bar {}");
         return new SourceWorkspace(workspaceRoot, "s", "t", BuildSystem.MAVEN,
-                List.of("pom.xml", "src/main/java/com/example/Foo.java", "src/main/java/com/example/Bar.java"));
+                List.of("pom.xml", FOO, "src/main/java/com/example/Bar.java"));
+    }
+
+    private SourceWorkspace multiModuleWorkspace() throws Exception {
+        Files.writeString(workspaceRoot.resolve("pom.xml"), "<project/>");
+        for (String module : List.of("module-a", "module-b")) {
+            Path moduleDir = Files.createDirectories(workspaceRoot.resolve(module));
+            Files.writeString(moduleDir.resolve("pom.xml"), "<project/>");
+            Files.createDirectories(moduleDir.resolve("src/main/java"));
+        }
+        return new SourceWorkspace(workspaceRoot, "s", "t", BuildSystem.MAVEN, List.of(
+                "pom.xml",
+                "module-a/pom.xml",
+                "module-a/src/main/java/a/Service.java",
+                "module-b/pom.xml",
+                "module-b/src/main/java/b/Service.java"));
     }
 
     private static boolean isCompile(List<String> command) {
@@ -209,55 +322,48 @@ class StaticAnalysisServiceTest {
         return command.stream().anyMatch(arg -> arg.endsWith(":spotbugs"));
     }
 
-    private static void writeSpotBugsReport(Path root, List<String> command, String priority) {
+    private static void writeSpotBugsReport(Path moduleDir, String priority, String sourcePath) {
+        write(moduleDir.resolve("target/spotbugsXml.xml"), """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <BugCollection>
+                  <BugInstance type="DM_DEFAULT_ENCODING" priority="%s">
+                    <LongMessage>Found reliance on default encoding</LongMessage>
+                    <SourceLine classname="com.example.Foo" primary="true" start="4" end="4"
+                                sourcefile="Foo.java" sourcepath="%s"/>
+                  </BugInstance>
+                </BugCollection>
+                """.formatted(priority, sourcePath));
+    }
+
+    private static void writeEmptySpotBugsReport(Path moduleDir) {
+        write(moduleDir.resolve("target/spotbugsXml.xml"),
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<BugCollection/>\n");
+    }
+
+    private static void writeCheckstyleReport(Path moduleDir, String containerFile) {
+        write(moduleDir.resolve("target/checkstyle-result.xml"), """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <checkstyle version="10.20.1">
+                  <file name="%s">
+                    <error line="2" severity="warning" message="Missing a Javadoc comment."
+                           source="com.puppycrawl.tools.checkstyle.checks.javadoc.MissingJavadocMethodCheck"/>
+                  </file>
+                </checkstyle>
+                """.formatted(containerFile));
+    }
+
+    private static void writeEmptyCheckstyleReport(Path moduleDir) {
+        write(moduleDir.resolve("target/checkstyle-result.xml"),
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<checkstyle version=\"10.20.1\"/>\n");
+    }
+
+    private static void write(Path file, String content) {
         try {
-            Path file = hostPath(root, argumentValue(command, "-Dspotbugs.outputDirectory="))
-                    .resolve("spotbugsXml.xml");
             Files.createDirectories(file.getParent());
-            Files.writeString(file, """
-                    <?xml version="1.0" encoding="UTF-8"?>
-                    <BugCollection>
-                      <BugInstance type="DM_DEFAULT_ENCODING" priority="%s">
-                        <LongMessage>Found reliance on default encoding</LongMessage>
-                        <SourceLine classname="com.example.Foo" primary="true" start="4" end="4"
-                                    sourcefile="Foo.java" sourcepath="com/example/Foo.java"/>
-                      </BugInstance>
-                    </BugCollection>
-                    """.formatted(priority));
-        } catch (Exception e) {
+            Files.writeString(file, content);
+        } catch (IOException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    private static void writeCheckstyleReport(Path root, List<String> command) {
-        try {
-            Path file = hostPath(root, argumentValue(command, "-Dcheckstyle.output.file="));
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, """
-                    <?xml version="1.0" encoding="UTF-8"?>
-                    <checkstyle version="10.20.1">
-                      <file name="/workspace/src/main/java/com/example/Foo.java">
-                        <error line="2" severity="warning" message="Missing a Javadoc comment."
-                               source="com.puppycrawl.tools.checkstyle.checks.javadoc.MissingJavadocMethodCheck"/>
-                      </file>
-                    </checkstyle>
-                    """);
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static String argumentValue(List<String> command, String prefix) {
-        return command.stream()
-                .filter(arg -> arg.startsWith(prefix))
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException(prefix + " missing in " + command))
-                .substring(prefix.length());
-    }
-
-    private static Path hostPath(Path root, String containerPath) {
-        assertTrue(containerPath.startsWith(CONTAINER_WORKSPACE + "/"), containerPath);
-        return root.resolve(containerPath.substring(CONTAINER_WORKSPACE.length() + 1));
     }
 
     /** Fake sandbox: records commands and lets each test answer them without Docker. */

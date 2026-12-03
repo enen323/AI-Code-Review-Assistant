@@ -12,7 +12,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -20,8 +22,13 @@ import java.util.stream.Stream;
  *
  * Compiled once per workspace; SpotBugs only after a successful compile;
  * Checkstyle even when the compile fails. Every tool is invoked through
- * fully-qualified pinned coordinates with explicit XML output paths, so the
- * reviewed repository's {@code pluginManagement} cannot change the tool versions.
+ * fully-qualified pinned coordinates, so the reviewed repository's
+ * {@code pluginManagement} cannot change the tool versions.
+ *
+ * Each module writes its own Maven-default report ({@code target/spotbugsXml.xml},
+ * {@code target/checkstyle-result.xml}); every report found after the run is
+ * parsed. Stale reports are deleted first because the workspace is repository
+ * controlled and could ship a crafted report.
  */
 public class MavenStaticAnalysisRunner {
 
@@ -31,12 +38,10 @@ public class MavenStaticAnalysisRunner {
     private static final String MAVEN_REPO = "/opt/m2repo";
     private static final String ANALYSIS_DIR = ".static-analysis";
     private static final String CONTAINER_ANALYSIS_DIR = RepositoryPaths.CONTAINER_WORKSPACE + "/" + ANALYSIS_DIR;
-    private static final String SPOTBUGS_OUTPUT = CONTAINER_ANALYSIS_DIR + "/spotbugs";
-    private static final String CHECKSTYLE_OUTPUT = CONTAINER_ANALYSIS_DIR + "/checkstyle.xml";
     private static final String BUNDLED_CHECKSTYLE = CONTAINER_ANALYSIS_DIR + "/checkstyle-config.xml";
     private static final String BUNDLED_SPOTBUGS_EXCLUDE = CONTAINER_ANALYSIS_DIR + "/spotbugs-exclude.xml";
-    private static final String SPOTBUGS_REPORT = ANALYSIS_DIR + "/spotbugs/spotbugsXml.xml";
-    private static final String CHECKSTYLE_REPORT = ANALYSIS_DIR + "/checkstyle.xml";
+    private static final String SPOTBUGS_REPORT_NAME = "spotbugsXml.xml";
+    private static final String CHECKSTYLE_REPORT_NAME = "checkstyle-result.xml";
 
     private final DockerSandbox sandbox;
     private final ToolLimits limits;
@@ -58,11 +63,12 @@ public class MavenStaticAnalysisRunner {
 
         List<ToolFinding> findings = new ArrayList<>();
         List<String> diagnostics = new ArrayList<>();
+        Set<Path> untrustedReports = deleteStaleReports(workspaceRoot, diagnostics);
         int succeeded = 0;
         int failed = 0;
 
         if (runCompile(workspaceRoot, diagnostics)) {
-            if (runSpotBugs(workspaceRoot, workspace, findings, diagnostics)) {
+            if (runSpotBugs(workspaceRoot, workspace, findings, diagnostics, untrustedReports)) {
                 succeeded++;
             } else {
                 failed++;
@@ -72,7 +78,7 @@ public class MavenStaticAnalysisRunner {
             diagnostics.add("spotbugs skipped: maven compile did not succeed");
         }
 
-        if (runCheckstyle(workspaceRoot, workspace, findings, diagnostics)) {
+        if (runCheckstyle(workspaceRoot, workspace, findings, diagnostics, untrustedReports)) {
             succeeded++;
         } else {
             failed++;
@@ -96,14 +102,16 @@ public class MavenStaticAnalysisRunner {
                 return false;
             }
             return true;
-        } catch (ToolOutputException e) {
+        } catch (SandboxUnavailableException e) {
+            throw e;
+        } catch (RuntimeException e) {
             diagnostics.add("maven compile failed: " + e.getMessage());
             return false;
         }
     }
 
-    private boolean runSpotBugs(Path workspaceRoot, SourceWorkspace workspace,
-                                List<ToolFinding> findings, List<String> diagnostics) {
+    private boolean runSpotBugs(Path workspaceRoot, SourceWorkspace workspace, List<ToolFinding> findings,
+                                List<String> diagnostics, Set<Path> untrustedReports) {
         try {
             prepareBundledResource("static-analysis/spotbugs-exclude.xml", BUNDLED_SPOTBUGS_EXCLUDE, workspaceRoot);
             SandboxResult result = sandbox.run(workspaceRoot, spotBugsCommand(), limits.timeout());
@@ -111,19 +119,34 @@ public class MavenStaticAnalysisRunner {
                 diagnostics.add("spotbugs timed out after " + limits.timeout());
                 return false;
             }
-            findings.addAll(spotBugsParser.parse(workspaceRoot.resolve(SPOTBUGS_REPORT), workspace));
-            if (result.exitCode() != 0) {
-                diagnostics.add("spotbugs exited with code " + result.exitCode() + outputTail(result));
+            List<Path> reports = findReports(workspaceRoot, SPOTBUGS_REPORT_NAME, untrustedReports);
+            if (reports.isEmpty()) {
+                diagnostics.add("spotbugs produced no report (**/target/" + SPOTBUGS_REPORT_NAME + ")" + exitNote(result));
+                return false;
             }
-            return true;
-        } catch (ToolOutputException e) {
+            List<ToolFinding> parsed = new ArrayList<>();
+            for (Path report : reports) {
+                parsed.addAll(spotBugsParser.parse(report, workspace));
+            }
+            findings.addAll(parsed);
+            if (result.exitCode() == 0 || !parsed.isEmpty()) {
+                if (result.exitCode() != 0) {
+                    diagnostics.add("spotbugs exited with code " + result.exitCode() + outputTail(result));
+                }
+                return true;
+            }
+            diagnostics.add("spotbugs failed with exit code " + result.exitCode() + outputTail(result));
+            return false;
+        } catch (SandboxUnavailableException e) {
+            throw e;
+        } catch (RuntimeException e) {
             diagnostics.add("spotbugs failed: " + e.getMessage());
             return false;
         }
     }
 
-    private boolean runCheckstyle(Path workspaceRoot, SourceWorkspace workspace,
-                                  List<ToolFinding> findings, List<String> diagnostics) {
+    private boolean runCheckstyle(Path workspaceRoot, SourceWorkspace workspace, List<ToolFinding> findings,
+                                  List<String> diagnostics, Set<Path> untrustedReports) {
         try {
             boolean repositoryRuleset = repositoryConfiguresCheckstyle(workspaceRoot);
             if (!repositoryRuleset) {
@@ -135,13 +158,28 @@ public class MavenStaticAnalysisRunner {
                 diagnostics.add("checkstyle timed out after " + limits.timeout());
                 return false;
             }
-            List<ToolFinding> parsed = checkstyleParser.parse(workspaceRoot.resolve(CHECKSTYLE_REPORT), workspace);
-            findings.addAll(parsed);
-            if (result.exitCode() != 0 && parsed.isEmpty()) {
-                diagnostics.add("checkstyle failed with exit code " + result.exitCode() + outputTail(result));
+            List<Path> reports = findReports(workspaceRoot, CHECKSTYLE_REPORT_NAME, untrustedReports);
+            if (reports.isEmpty()) {
+                diagnostics.add("checkstyle produced no report (**/target/" + CHECKSTYLE_REPORT_NAME + ")"
+                        + exitNote(result));
+                return false;
             }
-            return true;
-        } catch (ToolOutputException e) {
+            List<ToolFinding> parsed = new ArrayList<>();
+            for (Path report : reports) {
+                parsed.addAll(checkstyleParser.parse(report, workspace));
+            }
+            findings.addAll(parsed);
+            if (result.exitCode() == 0 || !parsed.isEmpty()) {
+                if (result.exitCode() != 0) {
+                    diagnostics.add("checkstyle exited with code " + result.exitCode() + outputTail(result));
+                }
+                return true;
+            }
+            diagnostics.add("checkstyle failed with exit code " + result.exitCode() + outputTail(result));
+            return false;
+        } catch (SandboxUnavailableException e) {
+            throw e;
+        } catch (RuntimeException e) {
             diagnostics.add("checkstyle failed: " + e.getMessage());
             return false;
         }
@@ -154,7 +192,6 @@ public class MavenStaticAnalysisRunner {
     private List<String> spotBugsCommand() {
         return List.of("mvn", "-B", "-ntp",
                 "-Dmaven.repo.local=" + MAVEN_REPO,
-                "-Dspotbugs.outputDirectory=" + SPOTBUGS_OUTPUT,
                 "-Dspotbugs.excludeFilterFile=" + BUNDLED_SPOTBUGS_EXCLUDE,
                 SPOTBUGS_PLUGIN);
     }
@@ -162,13 +199,61 @@ public class MavenStaticAnalysisRunner {
     private List<String> checkstyleCommand(boolean repositoryRuleset) {
         List<String> command = new ArrayList<>(List.of("mvn", "-B", "-ntp",
                 "-Dmaven.repo.local=" + MAVEN_REPO,
-                "-Dcheckstyle.output.file=" + CHECKSTYLE_OUTPUT,
                 "-Dcheckstyle.output.format=xml"));
         if (!repositoryRuleset) {
             command.add("-Dcheckstyle.config.location=" + BUNDLED_CHECKSTYLE);
         }
         command.add(CHECKSTYLE_PLUGIN);
         return List.copyOf(command);
+    }
+
+    /**
+     * Deletes every candidate report that already exists, so a report shipped by the reviewed
+     * repository can never be mistaken for this run's output. Returns paths that could not be
+     * removed; those are never parsed.
+     */
+    private Set<Path> deleteStaleReports(Path workspaceRoot, List<String> diagnostics) {
+        Set<Path> untrusted = new HashSet<>();
+        for (Path candidate : staleReportCandidates(workspaceRoot)) {
+            try {
+                Files.deleteIfExists(candidate);
+            } catch (IOException | RuntimeException e) {
+                untrusted.add(candidate);
+                diagnostics.add("could not remove pre-existing report " + candidate.getFileName()
+                        + ": " + e.getMessage());
+            }
+        }
+        return untrusted;
+    }
+
+    private List<Path> staleReportCandidates(Path workspaceRoot) {
+        List<Path> candidates = new ArrayList<>();
+        Path analysisDir = workspaceRoot.resolve(ANALYSIS_DIR);
+        if (Files.isDirectory(analysisDir)) {
+            try (Stream<Path> paths = Files.walk(analysisDir)) {
+                paths.filter(Files::isRegularFile).forEach(candidates::add);
+            } catch (IOException e) {
+                candidates.add(analysisDir);
+            }
+        }
+        candidates.addAll(findReports(workspaceRoot, SPOTBUGS_REPORT_NAME, Set.of()));
+        candidates.addAll(findReports(workspaceRoot, CHECKSTYLE_REPORT_NAME, Set.of()));
+        return candidates;
+    }
+
+    /** Maven writes one report per module into {@code <module>/target}; parse every one of them. */
+    private List<Path> findReports(Path workspaceRoot, String reportName, Set<Path> untrusted) {
+        try (Stream<Path> paths = Files.walk(workspaceRoot)) {
+            return paths.filter(Files::isRegularFile)
+                    .filter(path -> path.getParent() != null
+                            && "target".equals(path.getParent().getFileName().toString()))
+                    .filter(path -> reportName.equals(path.getFileName().toString()))
+                    .filter(path -> !untrusted.contains(path))
+                    .sorted()
+                    .toList();
+        } catch (IOException e) {
+            throw new ToolOutputException("failed to scan the workspace for " + reportName + ": " + e.getMessage(), e);
+        }
     }
 
     /** A repository that configures the plugin provides its own ruleset, which takes precedence. */
@@ -202,6 +287,10 @@ public class MavenStaticAnalysisRunner {
         } catch (IOException e) {
             throw new ToolOutputException("failed to stage bundled resource " + resource + ": " + e.getMessage(), e);
         }
+    }
+
+    private static String exitNote(SandboxResult result) {
+        return result.exitCode() == 0 ? "" : " (exit code " + result.exitCode() + outputTail(result) + ")";
     }
 
     private static String outputTail(SandboxResult result) {

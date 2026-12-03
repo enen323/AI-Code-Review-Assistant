@@ -1,8 +1,11 @@
 package com.ai.code.review.tool;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -28,7 +31,8 @@ class DockerSandboxCommandTest {
     Path workspaceRoot;
 
     @Test
-    void buildsLockedDownContainerCommand() {
+    void buildsLockedDownContainerCommand() throws IOException {
+        Assumptions.assumeFalse(ownedByRoot(workspaceRoot), "temp workspace is owned by root");
         List<String> command = new DockerSandbox(LIMITS).dockerCommand("acr-test", workspaceRoot, MAVEN);
 
         assertTrue(command.contains("--rm"));
@@ -54,7 +58,8 @@ class DockerSandboxCommandTest {
     }
 
     @Test
-    void usesRestrictedBridgeNetworkOnlyWhenRepositoryUrlIsConfigured() {
+    void usesRestrictedBridgeNetworkOnlyWhenRepositoryUrlIsConfigured() throws IOException {
+        Assumptions.assumeFalse(ownedByRoot(workspaceRoot), "temp workspace is owned by root");
         ToolLimits withRepository = new ToolLimits(LIMITS.timeout(), LIMITS.compileTimeout(),
                 LIMITS.dockerImage(), "https://repo.maven.apache.org/maven2",
                 LIMITS.memoryBytes(), LIMITS.cpus(), LIMITS.pidsLimit());
@@ -72,6 +77,10 @@ class DockerSandboxCommandTest {
                 () -> sandbox.dockerCommand("acr-test", workspaceRoot.resolve("absent"), MAVEN));
 
         assertTrue(error.getMessage().contains("uid/gid"), error.getMessage());
+    }
+
+    private static boolean ownedByRoot(Path path) throws IOException {
+        return ((Number) Files.getAttribute(path, "unix:uid")).intValue() == 0;
     }
 
     private static String valueAfter(List<String> command, String flag) {
