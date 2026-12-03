@@ -16,6 +16,8 @@ application-local.yml
 # Docker files (keep locally, not committed)
 .dockerignore
 Dockerfile
+# ...except the static-analysis sandbox image, which is part of the build
+!sandbox/Dockerfile
 docker-compose.yml
 application-dev.yml
 application-secrets.yml
