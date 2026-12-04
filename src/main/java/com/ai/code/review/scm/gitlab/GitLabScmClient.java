@@ -36,6 +36,7 @@ import java.util.function.IntFunction;
 public class GitLabScmClient implements ScmClient {
 
     static final int MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+    static final int MAX_FILE_CONTENT_BYTES = 2 * 1024 * 1024;
     private static final int MAX_PAGES = 100;
     private static final int NOTES_PER_PAGE = 100;
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(10);
@@ -108,8 +109,22 @@ public class GitLabScmClient implements ScmClient {
     public byte[] downloadArchive(String repositoryId, String sha) {
         String path = "/api/v4/projects/" + encode(repositoryId)
                 + "/repository/archive.tar.gz?sha=" + encode(sha);
-        HttpResponse<InputStream> response = sendStream(GET(path));
+        return readBounded(sendStream(GET(path)), MAX_ARCHIVE_BYTES, "Archive");
+    }
 
+    @Override
+    public String getFileContent(String repositoryId, String sha, String filePath) {
+        String path = "/api/v4/projects/" + encode(repositoryId)
+                + "/repository/files/" + doubleEncode(filePath) + "/raw?ref=" + encode(sha);
+        byte[] content = readBounded(sendStream(GET(path)), MAX_FILE_CONTENT_BYTES, "File content");
+        return new String(content, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads a response body, aborting as soon as it grows past {@code maxBytes}; a
+     * whole file buffered into a string would otherwise be unbounded.
+     */
+    private byte[] readBounded(HttpResponse<InputStream> response, int maxBytes, String description) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int total = 0;
@@ -117,23 +132,17 @@ public class GitLabScmClient implements ScmClient {
             int read;
             while ((read = in.read(buffer)) != -1) {
                 total += read;
-                if (total > MAX_ARCHIVE_BYTES) {
+                if (total > maxBytes) {
                     throw new IllegalStateException(
-                            "Archive exceeds maximum size of " + MAX_ARCHIVE_BYTES + " bytes");
+                            description + " exceeds maximum size of " + maxBytes + " bytes");
                 }
                 out.write(buffer, 0, read);
             }
         } catch (IOException e) {
-            throw new IllegalStateException("Failed to read archive response: " + e.getMessage(), e);
+            throw new IllegalStateException("Failed to read " + description + " response: "
+                    + e.getMessage(), e);
         }
         return out.toByteArray();
-    }
-
-    @Override
-    public String getFileContent(String repositoryId, String sha, String filePath) {
-        String path = "/api/v4/projects/" + encode(repositoryId)
-                + "/repository/files/" + doubleEncode(filePath) + "/raw?ref=" + encode(sha);
-        return sendString(GET(path)).body();
     }
 
     @Override

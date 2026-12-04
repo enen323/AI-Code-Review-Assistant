@@ -17,13 +17,8 @@ public record ChangedFile(
     String newContent,
     boolean truncated
 ) {
-    /** Temporary compatibility accessor; removed in Task 5 after callers migrate. */
+    /** The target-side path; the path every prompt, finding and comment uses. */
     public String filePath() {
         return newPath;
-    }
-
-    /** Temporary compatibility constructor; removed in Task 5 after callers migrate. */
-    public ChangedFile(String filePath, ChangeType changeType, int additions, int deletions, String diffContent) {
-        this(filePath, filePath, changeType, additions, deletions, diffContent, null, null, false);
     }
 }

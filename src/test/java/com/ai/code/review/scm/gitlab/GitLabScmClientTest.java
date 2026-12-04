@@ -252,6 +252,15 @@ class GitLabScmClientTest {
     }
 
     @Test
+    void getFileContentRejectsOversizedPayload() {
+        byte[] oversized = new byte[GitLabScmClient.MAX_FILE_CONTENT_BYTES + 1];
+        dispatcher = r -> new ResponseSpec(200, "text/plain", oversized, Map.of());
+
+        assertThrows(IllegalStateException.class,
+                () -> client.getFileContent("123", "source-sha", "src/main/java/App.java"));
+    }
+
+    @Test
     void publishSummaryCommentCreatesWhenNoExistingId() throws Exception {
         dispatcher = r -> json(201, "{\"id\":999}");
 

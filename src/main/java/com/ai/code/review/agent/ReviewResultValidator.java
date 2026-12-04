@@ -23,6 +23,10 @@ public final class ReviewResultValidator {
         if (result == null) {
             return ValidationResult.rejected("null finding");
         }
+        if (result.severity() == null) {
+            // An LLM that omits severity leaves it null; aggregation sorts by severity and would NPE.
+            return ValidationResult.rejected("missing severity");
+        }
         String rawPath = result.filePath();
         if (rawPath == null || rawPath.isBlank()) {
             return ValidationResult.rejected("blank file path");

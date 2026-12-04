@@ -18,7 +18,8 @@ import java.time.Duration;
 public class ApplicationConfiguration {
 
     @Bean
-    public ReviewEventStore reviewEventStore(JdbcTemplate jdbcTemplate, ReviewProperties properties) {
+    public ReviewEventStore reviewEventStore(JdbcTemplate jdbcTemplate,
+                                             ReviewProperties properties) {
         Duration maxInProgress = properties.maxInProgress() == null
                 ? ReviewEventStateRepository.DEFAULT_MAX_IN_PROGRESS
                 : properties.maxInProgress();

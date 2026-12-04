@@ -17,7 +17,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -202,7 +201,7 @@ class SourceWorkspaceServiceTest {
 
         ReviewLimits limits = new ReviewLimits(
                 1024 * 1024, 2, 1024 * 1024, 10, 10, 20, 500, 2000,
-                Duration.ofMinutes(10), 4);
+                4);
         SourceWorkspaceService service = new SourceWorkspaceService(scmClient, limits);
 
         assertThrows(IllegalStateException.class, () -> service.createWorkspace(task()));
@@ -219,7 +218,7 @@ class SourceWorkspaceServiceTest {
 
         ReviewLimits limits = new ReviewLimits(
                 1024 * 1024, 100, 5, 10, 10, 20, 500, 2000,
-                Duration.ofMinutes(10), 4);
+                4);
         SourceWorkspaceService service = new SourceWorkspaceService(scmClient, limits);
         ReviewTask task = task();
         SourceWorkspace workspace = service.createWorkspace(task);
@@ -244,7 +243,7 @@ class SourceWorkspaceServiceTest {
 
         ReviewLimits limits = new ReviewLimits(
                 1024 * 1024, 100, 5, 10, 10, 20, 500, 2000,
-                Duration.ofMinutes(10), 4);
+                4);
         SourceWorkspaceService service = new SourceWorkspaceService(scmClient, limits);
         ReviewTask task = task();
         SourceWorkspace workspace = service.createWorkspace(task);

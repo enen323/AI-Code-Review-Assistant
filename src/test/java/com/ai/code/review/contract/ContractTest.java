@@ -28,18 +28,12 @@ class ContractTest {
         assertEquals("group/project", task.repositoryPath());
         assertEquals(42, task.mergeRequestId());
 
-        // Temporary 5-arg compatibility constructor + filePath() accessor (removed in Task 5).
-        ChangedFile compat = new ChangedFile(
-                "src/main/java/A.java", ChangeType.MODIFIED, 3, 1, "diff content");
-        assertEquals("src/main/java/A.java", compat.filePath());
-        assertEquals(ChangeType.MODIFIED, compat.changeType());
-        assertEquals(3, compat.additions());
-        assertEquals(1, compat.deletions());
-        assertEquals("diff content", compat.diffContent());
-
-        // Canonical 9-arg shape.
+        // Canonical 9-arg shape: old path, new path, change type, counts, diff, contents.
         ChangedFile full = new ChangedFile(
-                "old/A.java", "new/A.java", ChangeType.RENAMED, 0, 0, "diff", "old", "new", false);
+                "old/A.java", "new/A.java", ChangeType.RENAMED, 3, 1, "diff content", "old", "new", false);
+        assertEquals(3, full.additions());
+        assertEquals(1, full.deletions());
+        assertEquals("diff content", full.diffContent());
         assertEquals("new/A.java", full.filePath());
         assertEquals("old/A.java", full.oldPath());
         assertEquals("new/A.java", full.newPath());
@@ -112,7 +106,8 @@ class ContractTest {
 
         CodeContext context = new CodeContext(
                 "group/project#42",
-                List.of(new ChangedFile("File.java", ChangeType.MODIFIED, 1, 0, "diff")),
+                List.of(new ChangedFile("File.java", "File.java", ChangeType.MODIFIED,
+                        1, 0, "diff", null, null, false)),
                 List.of(),
                 List.of(),
                 List.of(),

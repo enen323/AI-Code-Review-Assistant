@@ -224,8 +224,8 @@ class MemoryServiceTest {
 
         CodeContext context = new CodeContext(
                 "pr1",
-                List.of(new ChangedFile("Test.java", ChangeType.MODIFIED, 10, 5,
-                        "diff content")),
+                List.of(new ChangedFile("Test.java", "Test.java", ChangeType.MODIFIED,
+                        10, 5, "diff content", null, null, false)),
                 null, null, null, null, null, false, List.of());
 
         List<String> hints = memoryService.getMemoryHints(context);

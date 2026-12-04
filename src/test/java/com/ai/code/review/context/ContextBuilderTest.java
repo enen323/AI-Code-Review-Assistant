@@ -19,7 +19,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -299,7 +298,7 @@ class ContextBuilderTest {
     private static ReviewLimits limits(long maxArchiveBytes, int maxArchiveEntries, long maxFileBytes,
                                        int before, int after, int maxRelated, int maxNodes, int maxEdges) {
         return new ReviewLimits(maxArchiveBytes, maxArchiveEntries, maxFileBytes, before, after,
-                maxRelated, maxNodes, maxEdges, Duration.ofMinutes(10), 4);
+                maxRelated, maxNodes, maxEdges, 4);
     }
 
     private static String readFixture(String dir, String relativePath) throws IOException {

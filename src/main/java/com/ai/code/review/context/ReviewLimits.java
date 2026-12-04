@@ -1,7 +1,5 @@
 package com.ai.code.review.context;
 
-import java.time.Duration;
-
 /**
  * Resource limits for a review, owned by the {@code context} module so that no
  * core module needs to import {@code bootstrap}. Bound from {@code review.*}
@@ -16,7 +14,6 @@ public record ReviewLimits(
         int maxRelatedFiles,
         int maxGraphNodes,
         int maxGraphEdges,
-        Duration toolTimeout,
         int maxConcurrency
 ) {
 
@@ -28,7 +25,6 @@ public record ReviewLimits(
     public static final int DEFAULT_MAX_RELATED_FILES = 20;
     public static final int DEFAULT_MAX_GRAPH_NODES = 500;
     public static final int DEFAULT_MAX_GRAPH_EDGES = 2_000;
-    public static final Duration DEFAULT_TOOL_TIMEOUT = Duration.ofMinutes(10);
     public static final int DEFAULT_MAX_CONCURRENCY = 4;
 
     public static ReviewLimits defaults() {
@@ -41,7 +37,6 @@ public record ReviewLimits(
                 DEFAULT_MAX_RELATED_FILES,
                 DEFAULT_MAX_GRAPH_NODES,
                 DEFAULT_MAX_GRAPH_EDGES,
-                DEFAULT_TOOL_TIMEOUT,
                 DEFAULT_MAX_CONCURRENCY);
     }
 }

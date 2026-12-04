@@ -3,11 +3,9 @@ package com.ai.code.review.contract;
 import java.util.List;
 
 /**
- * Provider-neutral review context assembled for a single merge request.
- *
- * Real population of {@code contextWindows}, {@code relatedFiles},
- * {@code dependencyGraph} and {@code sourceWorkspace} lands in Task 5
- * (F-04); Task 1 only moves the record shape.
+ * Provider-neutral review context assembled for a single merge request:
+ * changed files, diff blocks, surrounding context windows, related files, the
+ * dependency graph and the source workspace they were read from.
  */
 public record CodeContext(
     String prId,

@@ -20,7 +20,6 @@ public record ReviewProperties(
         Integer maxRelatedFiles,
         Integer maxGraphNodes,
         Integer maxGraphEdges,
-        Duration toolTimeout,
         Integer maxConcurrency,
         Duration maxInProgress,
         Tool tool

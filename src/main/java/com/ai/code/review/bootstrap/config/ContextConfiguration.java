@@ -30,8 +30,6 @@ public class ContextConfiguration {
                 orDefault(properties.maxRelatedFiles(), ReviewLimits.DEFAULT_MAX_RELATED_FILES),
                 orDefault(properties.maxGraphNodes(), ReviewLimits.DEFAULT_MAX_GRAPH_NODES),
                 orDefault(properties.maxGraphEdges(), ReviewLimits.DEFAULT_MAX_GRAPH_EDGES),
-                properties.toolTimeout() != null
-                        ? properties.toolTimeout() : ReviewLimits.DEFAULT_TOOL_TIMEOUT,
                 orDefault(properties.maxConcurrency(), ReviewLimits.DEFAULT_MAX_CONCURRENCY));
     }
 

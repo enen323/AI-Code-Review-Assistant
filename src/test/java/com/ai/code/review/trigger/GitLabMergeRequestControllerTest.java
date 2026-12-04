@@ -172,6 +172,28 @@ class GitLabMergeRequestControllerTest {
     }
 
     @Test
+    void missingProjectIdReturns400AndPublishesNothing() throws Exception {
+        mockMvc.perform(post("/webhook/gitlab/mr")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Gitlab-Token", SECRET)
+                        .content(payload("open", null, "group/project", 42, "top-sha", "attr-sha")))
+                .andExpect(status().isBadRequest());
+
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void missingIidReturns400AndPublishesNothing() throws Exception {
+        mockMvc.perform(post("/webhook/gitlab/mr")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Gitlab-Token", SECRET)
+                        .content(payload("open", 123L, "group/project", 0, "top-sha", "attr-sha")))
+                .andExpect(status().isBadRequest());
+
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
     void sourceShaFallsBackToObjectAttributesLastCommit() throws Exception {
         mockMvc.perform(post("/webhook/gitlab/mr")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -191,7 +213,9 @@ class GitLabMergeRequestControllerTest {
     private String payload(String action, Long projectId, String path, int iid,
                            String topLevelSha, String objectAttributesSha) throws Exception {
         Map<String, Object> objectAttributes = new LinkedHashMap<>();
-        objectAttributes.put("iid", iid);
+        if (iid > 0) {
+            objectAttributes.put("iid", iid);
+        }
         objectAttributes.put("action", action);
         objectAttributes.put("title", "Feat: x");
         objectAttributes.put("description", "desc");
@@ -202,7 +226,9 @@ class GitLabMergeRequestControllerTest {
         }
 
         Map<String, Object> project = new LinkedHashMap<>();
-        project.put("id", projectId);
+        if (projectId != null) {
+            project.put("id", projectId);
+        }
         project.put("path_with_namespace", path);
 
         Map<String, Object> root = new LinkedHashMap<>();

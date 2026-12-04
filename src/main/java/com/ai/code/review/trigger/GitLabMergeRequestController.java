@@ -66,6 +66,14 @@ public class GitLabMergeRequestController {
             return ResponseEntity.badRequest().build();
         }
 
+        // Without a project id or an IID the task would carry repositoryId=null and
+        // mergeRequestId=0, which can never be claimed or reviewed.
+        if (webhookPayload.project() == null || webhookPayload.project().id() == null
+                || webhookPayload.objectAttributes().iid() <= 0) {
+            log.warn("Rejecting GitLab webhook without project.id or object_attributes.iid");
+            return ResponseEntity.badRequest().build();
+        }
+
         TriggerEvent triggerEvent = mapActionToTriggerEvent(webhookPayload.objectAttributes().action());
         if (triggerEvent == null) {
             return ResponseEntity.noContent().build();

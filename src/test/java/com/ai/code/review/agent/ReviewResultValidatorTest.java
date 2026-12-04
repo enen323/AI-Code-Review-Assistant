@@ -26,6 +26,18 @@ class ReviewResultValidatorTest {
     private final ReviewResultValidator validator = new ReviewResultValidator();
 
     @Test
+    void rejectsMissingSeverity() {
+        ReviewResult noSeverity = new ReviewResult("agent", null, "cat", SERVICE_PATH,
+                PositionType.NEW, 0, 0, 1, 1, "t", "d", "s");
+
+        ValidationResult result = validator.validate(noSeverity, changedFiles());
+
+        assertNull(result.normalized());
+        assertTrue(result.rejectionReason().toLowerCase().contains("severity"),
+                result.rejectionReason());
+    }
+
+    @Test
     void rejectsBlankPath() {
         ValidationResult result = validator.validate(
                 finding("", PositionType.NEW, 0, 0, 1, 1), changedFiles());

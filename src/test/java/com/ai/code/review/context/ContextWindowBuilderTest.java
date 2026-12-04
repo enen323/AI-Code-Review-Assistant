@@ -5,7 +5,6 @@ import com.ai.code.review.contract.ChangedFile;
 import com.ai.code.review.contract.ContextWindow;
 import org.junit.jupiter.api.Test;
 
-import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -80,7 +79,7 @@ class ContextWindowBuilderTest {
     @Test
     void marksOversizedFileTruncated() {
         ReviewLimits tiny = new ReviewLimits(
-                1024, 100, 10, 10, 10, 20, 500, 2000, Duration.ofMinutes(10), 4);
+                1024, 100, 10, 10, 10, 20, 500, 2000, 4);
         ContextWindowBuilder tinyBuilder = new ContextWindowBuilder(new GitDiffParser(), tiny);
 
         ChangedFile file = new ChangedFile(

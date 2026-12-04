@@ -44,7 +44,7 @@ class ReportGeneratorTest {
         String markdown = generator.generateMarkdown(report);
 
         // Check header
-        assertTrue(markdown.contains("AI Code Review Report for PR owner/repo#42"));
+        assertTrue(markdown.contains("AI Code Review Report for merge request owner/repo#42"));
 
         // Check summary section
         assertTrue(markdown.contains("### Summary"));
@@ -80,7 +80,7 @@ class ReportGeneratorTest {
 
         String markdown = generator.generateMarkdown(report);
 
-        assertTrue(markdown.contains("AI Code Review Report for PR pr-1"));
+        assertTrue(markdown.contains("AI Code Review Report for merge request pr-1"));
         assertTrue(markdown.contains("No issues found"));
     }
 

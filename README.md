@@ -17,8 +17,11 @@ P0 is the GitLab-only core chain (spec F-01 … F-10):
 - **Context (F-04)** — real diff, surrounding source, related files, Java AST and a
   dependency graph, from the GitLab API and a disposable source workspace.
 - **Static analysis (F-07)** — SpotBugs and Checkstyle executed inside a throwaway
-  Docker container (read-only root, no network, no secrets), results normalized and
-  injected into the matching agent prompt.
+  Docker container (read-only root, no secrets, and **no network by default** —
+  `docker run --network none`, so only the dependencies warmed into `/opt/m2repo`
+  in the image resolve). Results are normalized and injected into the matching
+  agent prompt. The one knob that changes this is
+  `review.tool.maven-repository-url` (described under Configuration below).
 - **Agents (F-05/F-06)** — Security, Logic, CodeStyle, and Architecture agents in
   parallel, every finding validated against the changed files and line ranges.
 - **Aggregation + report (F-08/F-10)** — deduplicated, severity-sorted Markdown.
@@ -32,7 +35,7 @@ and `pom.xml` has no `github-api` dependency.
 P1/P2 features in the original plan (feedback learning, incremental review, web
 console, CI quality gate integration) are **not** delivered by P0.
 
-See `docs/p0-acceptance.md` for the acceptance checklist, what is proven by which
+See `P0-ACCEPTANCE.md` for the acceptance checklist, what is proven by which
 test, and which two items still need a live environment.
 
 ## Prerequisites
@@ -71,6 +74,33 @@ sandbox limits are in `bootstrap/config/ReviewProperties` (with fallbacks in
 `tool/ToolLimits`), and `review.agent.max-static-findings` is in
 `agent/StaticFindingSelector`. They are not duplicated in `application.yml`.
 
+| Key | Default | Meaning |
+|---|---|---|
+| `review.max-archive-bytes` | 64 MiB | Repository archive download cap |
+| `review.max-file-bytes` | 2 MiB | Per-file content cap |
+| `review.claim.max-in-progress` | 30 min | An `IN_PROGRESS` claim older than this is treated as abandoned and may be retried |
+| `review.max-concurrency` | 4 | Worker threads for review tasks |
+| `review.agent.max-context-chars` | 20000 | Cap for the surrounding-code and related-file prompt sections |
+| `review.agent.max-static-findings` | 50 | Static findings injected per agent prompt |
+| `review.tool.maven-repository-url` | unset | Switches the sandbox from `--network none` to bridge networking (see below) |
+
+### Sandbox network and `review.tool.maven-repository-url`
+
+With the key unset (the default), every sandbox container runs with
+`docker run --network none`: no inbound or outbound network at all. Only the
+dependencies pre-warmed into `/opt/m2repo` inside the image resolve, so a build
+that needs anything else fails the analysis rather than reaching the network.
+
+Setting `review.tool.maven-repository-url` switches the container to the default
+bridge network. That is **not** an allowlist for that URL: it grants full outbound
+reachability to whatever the container resolves. It is an explicit, discouraged
+opt-in for deployments that accept that risk; a filtering egress proxy is a
+post-P0 blocker (`P0-ACCEPTANCE.md`).
+
+The effective archive limit is the **smaller** of `review.max-archive-bytes` and
+the client's built-in 64 MiB cap, because `GitLabScmClient` still enforces its own
+byte budget while streaming.
+
 ## Run
 
 ```bash
@@ -101,7 +131,7 @@ What to expect:
   **On a machine without Docker or without the sandbox image, `StaticAnalysisSandboxIT`
   skips** — that is a local-only gap. Acceptance requires the real run, so CI builds
   the image first and fails the job when `target/static-analysis-sandbox.ok` is
-  missing (`docs/p0-acceptance.md`).
+  missing (`P0-ACCEPTANCE.md`).
 
 ### Live GitLab acceptance run
 
@@ -109,7 +139,7 @@ What to expect:
 the summary comment and a line comment. The target merge request **must contain at
 least one real defect the agents report** — with no finding, no line comment is ever
 published and the test legitimately times out. Required variables and the exact
-command are in `docs/p0-acceptance.md`; on success the evidence goes to
+command are in `P0-ACCEPTANCE.md`; on success the evidence goes to
 `target/gitlab-live-evidence.txt`.
 
 ## CI
@@ -129,7 +159,8 @@ command are in `docs/p0-acceptance.md`; on success the evidence goes to
 ```
 ├── .github/workflows/    # CI pipeline
 ├── ci/                   # quality-gate script
-├── docs/                 # plan, architecture spec, P0 acceptance record
+├── P0-ACCEPTANCE.md      # tracked P0 acceptance record
+├── docs/                 # local plan and architecture spec (git-ignored)
 ├── sandbox/              # static-analysis sandbox image (JDK 21 + pinned tools)
 ├── src/main/java/com/ai/code/review/
 │   ├── contract/         # provider-neutral ports and records (no project dependencies)

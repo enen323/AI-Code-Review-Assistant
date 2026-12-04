@@ -45,7 +45,7 @@ public class ReportGenerator {
         StringBuilder md = new StringBuilder();
 
         // Header
-        md.append("## AI Code Review Report for PR ").append(escapeMarkdown(report.prId())).append("\n\n");
+        md.append("## AI Code Review Report for merge request ").append(escapeMarkdown(report.prId())).append("\n\n");
 
         // Summary section
         appendSummary(md, report);
