@@ -42,7 +42,9 @@ public class ReviewTaskEventListener {
             for (String diagnostic : result.diagnostics()) {
                 log.info("Diagnostic for {}: {}", prId, diagnostic);
             }
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            // Errors (e.g. StackOverflowError on a pathological diff) must not leave the
+            // claimed row IN_PROGRESS, which would block any retry of the same SHA.
             log.error("Review pipeline threw for {}: {}", prId, e.getMessage(), e);
         }
     }

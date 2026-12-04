@@ -6,6 +6,7 @@ import com.ai.code.review.contract.CodeContext;
 import com.ai.code.review.contract.DependencyEdgeType;
 import com.ai.code.review.contract.ReviewTask;
 import com.ai.code.review.contract.ScmClient;
+import com.ai.code.review.contract.SourceWorkspace;
 import com.ai.code.review.contract.TriggerEvent;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -225,6 +227,35 @@ class ContextBuilderTest {
 
         assertFalse(context.contextWindows().isEmpty());
         assertEquals(newPath, context.contextWindows().get(0).filePath());
+    }
+
+    @Test
+    void buildCleansWorkspaceWhenPostCreationStepThrows() throws IOException {
+        stubFiles(List.of(serviceChangedFile()));
+        when(scmClient.downloadArchive("123", "source-sha"))
+                .thenReturn(archive("multi-module-maven"));
+        ReviewLimits limits = ReviewLimits.defaults();
+        SourceWorkspace[] created = new SourceWorkspace[1];
+        SourceWorkspaceService workspaceService = new SourceWorkspaceService(scmClient, limits) {
+            @Override
+            public SourceWorkspace createWorkspace(ReviewTask task) {
+                SourceWorkspace workspace = super.createWorkspace(task);
+                created[0] = workspace;
+                return workspace;
+            }
+        };
+        GitDiffParser failingParser = mock(GitDiffParser.class);
+        when(failingParser.parseDiff(any(), any()))
+                .thenThrow(new IllegalStateException("parse boom"));
+        ContextBuilder builder = new ContextBuilder(failingParser, scmClient, workspaceService, limits,
+                new ContextWindowBuilder(failingParser, limits), new JavaAstAnalyzer(),
+                new RelatedFileResolver(new JavaAstAnalyzer(), limits));
+
+        assertThrows(IllegalStateException.class, () -> builder.build(task()));
+
+        assertNotNull(created[0], "workspace must have been created before the failing step");
+        assertFalse(Files.exists(created[0].rootPath()),
+                "a failing post-creation step must clean up its workspace");
     }
 
     private ChangedFile serviceChangedFile() {

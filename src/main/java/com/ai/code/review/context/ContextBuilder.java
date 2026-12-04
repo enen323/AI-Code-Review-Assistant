@@ -86,6 +86,17 @@ public class ContextBuilder {
             }
         }
 
+        try {
+            return assembleContext(task, effective, workspace, diagnostics);
+        } catch (RuntimeException | Error e) {
+            // The service only receives a workspace on success, so clean up here.
+            workspaceService.cleanup(workspace);
+            throw e;
+        }
+    }
+
+    private CodeContext assembleContext(ReviewTask task, List<ChangedFile> effective,
+                                        SourceWorkspace workspace, List<String> diagnostics) {
         List<DiffBlock> diffBlocks = new ArrayList<>();
         for (ChangedFile file : effective) {
             diffBlocks.addAll(diffParser.parseDiff(path(file), file.diffContent()));

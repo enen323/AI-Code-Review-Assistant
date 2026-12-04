@@ -8,7 +8,8 @@ import java.util.concurrent.ThreadPoolExecutor;
 
 /**
  * Bounded executor for review tasks. The queue plus {@code CallerRunsPolicy}
- * applies back-pressure instead of silently dropping a review.
+ * applies back-pressure instead of silently dropping a review, and shutdown
+ * drains queued reviews because a claimed but unrun review cannot retry.
  */
 @Configuration
 public class AsyncConfiguration {
@@ -21,7 +22,8 @@ public class AsyncConfiguration {
         executor.setQueueCapacity(100);
         executor.setThreadNamePrefix("review-task-");
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
-        executor.initialize();
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(30);
         return executor;
     }
 }
