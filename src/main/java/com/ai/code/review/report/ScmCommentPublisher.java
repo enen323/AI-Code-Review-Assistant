@@ -179,10 +179,17 @@ public class ScmCommentPublisher implements CommentPublisher {
     private static String findingKey(ReviewResult result, LineComment comment) {
         int line = comment.positionType() == PositionType.NEW ? comment.newLine()
                 : comment.positionType() == PositionType.OLD ? comment.oldLine() : 0;
-        // Category is part of the key so it is at least as discriminating as
-        // ResultAggregator's dedupe key; without it, distinct findings on the same
-        // line (or several line-less FILE findings) collapse to one marker.
+        int endLine = switch (comment.positionType()) {
+            case NEW -> result.newLineEnd();
+            case OLD -> result.oldLineEnd();
+            case FILE -> 0;
+        };
+        // Category and the position's end line are part of the key so it is at least as
+        // discriminating as ResultAggregator's dedupe key. Without them, distinct
+        // findings on the same start line (or several line-less FILE findings) collapse
+        // to one marker and the later finding can be lost or mis-recorded.
         return result.agentId() + ":" + result.filePath() + ":" + comment.positionType() + ":" + line
-                + ":" + (result.category() != null ? result.category() : "");
+                + ":" + (result.category() != null ? result.category() : "")
+                + ":" + endLine;
     }
 }

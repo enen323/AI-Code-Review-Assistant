@@ -86,9 +86,9 @@ class ScmCommentPublisherTest {
         verify(scmClient, times(3)).publishLineComment(
                 eq(REPOSITORY_ID), eq(MERGE_REQUEST_ID), any(LineComment.class), findingMarkerCaptor.capture());
         assertEquals(List.of(
-                        "ai-code-review:group/project#42:source-sha:security:UserService.java:NEW:42:SQL_INJECTION",
-                        "ai-code-review:group/project#42:source-sha:logic:Config.java:OLD:10:NULL_CHECK",
-                        "ai-code-review:group/project#42:source-sha:code-style:App.java:FILE:0:NAMING"),
+                        "ai-code-review:group/project#42:source-sha:security:UserService.java:NEW:42:SQL_INJECTION:45",
+                        "ai-code-review:group/project#42:source-sha:logic:Config.java:OLD:10:NULL_CHECK:10",
+                        "ai-code-review:group/project#42:source-sha:code-style:App.java:FILE:0:NAMING:0"),
                 findingMarkerCaptor.getAllValues());
 
         assertEquals(100L, publication.summaryCommentId());
@@ -127,7 +127,7 @@ class ScmCommentPublisherTest {
     @Test
     void resumeSkipsFindingsAlreadyRecordedForTheSameSha() {
         stubSuccessfulLinePublishing();
-        publicationStore.markPublished(published("sha-b", "security:UserService.java:NEW:42:SQL_INJECTION", "line", "d1", "n1"));
+        publicationStore.markPublished(published("sha-b", "security:UserService.java:NEW:42:SQL_INJECTION:45", "line", "d1", "n1"));
 
         publisher.publish(task("sha-b"), report, "## Review Summary");
 
@@ -135,8 +135,8 @@ class ScmCommentPublisherTest {
         verify(scmClient, times(2)).publishLineComment(
                 eq(REPOSITORY_ID), eq(MERGE_REQUEST_ID), any(LineComment.class), markerCaptor.capture());
         assertEquals(List.of(
-                        "ai-code-review:group/project#42:sha-b:logic:Config.java:OLD:10:NULL_CHECK",
-                        "ai-code-review:group/project#42:sha-b:code-style:App.java:FILE:0:NAMING"),
+                        "ai-code-review:group/project#42:sha-b:logic:Config.java:OLD:10:NULL_CHECK:10",
+                        "ai-code-review:group/project#42:sha-b:code-style:App.java:FILE:0:NAMING:0"),
                 markerCaptor.getAllValues());
         assertEquals(3, publicationStore.findPublished(REPOSITORY_ID, MERGE_REQUEST_ID, "sha-b").size());
     }
@@ -166,8 +166,8 @@ class ScmCommentPublisherTest {
         verify(scmClient, times(2)).publishLineComment(
                 eq(REPOSITORY_ID), eq(MERGE_REQUEST_ID), any(LineComment.class), markerCaptor.capture());
         assertEquals(List.of(
-                        "ai-code-review:group/project#42:source-sha:logic:Config.java:OLD:10:NULL_CHECK",
-                        "ai-code-review:group/project#42:source-sha:code-style:App.java:FILE:0:NAMING"),
+                        "ai-code-review:group/project#42:source-sha:logic:Config.java:OLD:10:NULL_CHECK:10",
+                        "ai-code-review:group/project#42:source-sha:code-style:App.java:FILE:0:NAMING:0"),
                 markerCaptor.getAllValues());
         assertEquals(3, publicationStore.findPublished(REPOSITORY_ID, MERGE_REQUEST_ID, SHA).size());
     }
@@ -255,6 +255,30 @@ class ScmCommentPublisherTest {
     }
 
     @Test
+    void distinctEndLinesAtTheSameStartAreBothPublishedAndRecorded() {
+        stubSuccessfulLinePublishing();
+        AggregatedReport sameStartReport = new AggregatedReport("group/project#42", "2 issues.", 0, 0, 2,
+                List.of(
+                        new ReviewResult("logic", ReviewSeverity.MINOR, "NULL_CHECK",
+                                "Config.java", PositionType.NEW, 0, 0, 42, 45,
+                                "Null check range A", "Input may be null", null),
+                        new ReviewResult("logic", ReviewSeverity.MINOR, "NULL_CHECK",
+                                "Config.java", PositionType.NEW, 0, 0, 42, 50,
+                                "Null check range B", "Input may be null", null)));
+
+        CommentPublication publication = publisher.publish(task, sameStartReport, "## Review Summary");
+
+        assertEquals(2, publication.lineComments().size(),
+                "findings that differ only by end line must both be surfaced");
+        assertEquals(2, publicationStore.findPublished(REPOSITORY_ID, MERGE_REQUEST_ID, SHA).size(),
+                "the end line must keep the two findings distinct in the publication store");
+        ArgumentCaptor<String> markerCaptor = ArgumentCaptor.forClass(String.class);
+        verify(scmClient, times(2)).publishLineComment(
+                eq(REPOSITORY_ID), eq(MERGE_REQUEST_ID), any(LineComment.class), markerCaptor.capture());
+        assertEquals(2, markerCaptor.getAllValues().stream().distinct().count());
+    }
+
+    @Test
     void failedFindingIsNeverDroppedSilently() {
         when(scmClient.publishLineComment(anyString(), anyInt(), any(LineComment.class), anyString()))
                 .thenThrow(new IllegalStateException("GitLab API POST failed: HTTP 500"));
@@ -265,9 +289,9 @@ class ScmCommentPublisherTest {
     }
 
     private void seedAllFindingsAsPublished(String sha) {
-        publicationStore.markPublished(published(sha, "security:UserService.java:NEW:42:SQL_INJECTION", "line", "d1", "n1"));
-        publicationStore.markPublished(published(sha, "logic:Config.java:OLD:10:NULL_CHECK", "line", "d2", "n2"));
-        publicationStore.markPublished(published(sha, "code-style:App.java:FILE:0:NAMING", "file", null, "n3"));
+        publicationStore.markPublished(published(sha, "security:UserService.java:NEW:42:SQL_INJECTION:45", "line", "d1", "n1"));
+        publicationStore.markPublished(published(sha, "logic:Config.java:OLD:10:NULL_CHECK:10", "line", "d2", "n2"));
+        publicationStore.markPublished(published(sha, "code-style:App.java:FILE:0:NAMING:0", "file", null, "n3"));
     }
 
     private void stubSuccessfulLinePublishing() {
