@@ -38,11 +38,23 @@ public class CommentPublicationRepository implements CommentPublicationStore {
 
     @Override
     public void markPublished(PublishedComment comment) {
-        jdbcTemplate.update(
+        // Portable upsert: H2 (the repository test database) supports ON CONFLICT
+        // DO NOTHING but not DO UPDATE, so insert if absent then update the ids.
+        // A re-run can never hard-fail on the unique key.
+        int inserted = jdbcTemplate.update(
                 "INSERT INTO comment_publications "
                         + "(repository_id, merge_request_id, source_sha, finding_key, kind, discussion_id, note_id) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 comment.repositoryId(), comment.mergeRequestId(), comment.sourceSha(),
                 comment.findingKey(), comment.kind(), comment.discussionId(), comment.noteId());
+        if (inserted == 0) {
+            jdbcTemplate.update(
+                    "UPDATE comment_publications "
+                            + "SET kind = ?, discussion_id = ?, note_id = ?, updated_at = NOW() "
+                            + "WHERE repository_id = ? AND merge_request_id = ? AND source_sha = ? AND finding_key = ?",
+                    comment.kind(), comment.discussionId(), comment.noteId(),
+                    comment.repositoryId(), comment.mergeRequestId(), comment.sourceSha(),
+                    comment.findingKey());
+        }
     }
 }

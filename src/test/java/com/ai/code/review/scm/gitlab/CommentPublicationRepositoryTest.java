@@ -72,6 +72,20 @@ class CommentPublicationRepositoryTest {
     }
 
     @Test
+    void repeatedMarkPublishedForSameKeyUpdatesIdsInsteadOfFailing() {
+        repository.markPublished(new PublishedComment(
+                "repo", 42, "sha-a", "security:File.java:NEW:10", "line", "d1", "n1"));
+        repository.markPublished(new PublishedComment(
+                "repo", 42, "sha-a", "security:File.java:NEW:10", "file", "d2", "n2"));
+
+        List<PublishedComment> found = repository.findPublished("repo", 42, "sha-a");
+        assertEquals(1, found.size(), "the upsert must keep a single row per finding key");
+        assertEquals("file", found.getFirst().kind());
+        assertEquals("d2", found.getFirst().discussionId());
+        assertEquals("n2", found.getFirst().noteId());
+    }
+
+    @Test
     void noRecordsYieldsEmptyList() {
         assertTrue(repository.findPublished("repo", 42, "sha-a").isEmpty());
     }

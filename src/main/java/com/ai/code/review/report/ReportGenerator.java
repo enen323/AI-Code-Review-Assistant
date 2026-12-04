@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
  * Generates Markdown-formatted review reports from aggregated results.
  *
  * Produces structured reports with summary counts, per-file findings,
- * and agent contribution breakdown for posting to GitHub PRs.
+ * and agent contribution breakdown for posting to GitLab merge requests.
  */
 @Component
 public class ReportGenerator {
@@ -35,7 +35,7 @@ public class ReportGenerator {
      * Generates a complete Markdown report from an AggregatedReport.
      *
      * @param report the aggregated report containing all review findings
-     * @return a Markdown-formatted string suitable for posting as a PR comment
+     * @return a Markdown-formatted string suitable for posting as a merge-request comment
      */
     public String generateMarkdown(AggregatedReport report) {
         if (report == null) {
