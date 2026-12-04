@@ -172,6 +172,33 @@ class OrchestratorAgentTest {
         assertTrue(duration < 300, "Execution took " + duration + "ms, expected <300ms for parallel execution");
     }
 
+    @Test
+    void testThrowingAgentTypeStillYieldsOneStatus() {
+        ReviewAgent agent = mock(ReviewAgent.class);
+        when(agent.getAgentType()).thenThrow(new IllegalStateException("no type"));
+
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, List.of(agent));
+
+        assertEquals(1, orchestration.statuses().size());
+        AgentExecutionStatus status = orchestration.statuses().getFirst();
+        assertEquals("agent@0", status.agentId());
+        assertEquals("FAILED", status.status());
+        assertTrue(status.diagnostic().contains("no type"));
+        verify(agent, never()).review(any());
+    }
+
+    @Test
+    void testAgentTaskThatEscapesAsErrorStillYieldsOneStatus() {
+        ReviewAgent agent = mock(ReviewAgent.class);
+        when(agent.getAgentType()).thenReturn("explosive");
+        when(agent.review(input)).thenThrow(new AssertionError("boom"));
+
+        OrchestrationResult orchestration = orchestrator.orchestrate(input, List.of(agent));
+
+        assertEquals(1, orchestration.statuses().size());
+        assertEquals("FAILED", orchestration.statuses().getFirst().status());
+    }
+
     private static AgentExecutionStatus statusFor(OrchestrationResult orchestration, String agentId) {
         return orchestration.statuses().stream()
                 .filter(status -> agentId.equals(status.agentId()))

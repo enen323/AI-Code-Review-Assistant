@@ -54,15 +54,18 @@ public class OrchestratorAgent {
 
         List<AgentOutcome> outcomes = new ArrayList<>(agents.size());
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<AgentOutcome>> futures = agents.stream()
-                    .map(agent -> executor.submit(() -> runAgent(agent, input)))
-                    .toList();
+            List<Future<AgentOutcome>> futures = new ArrayList<>(agents.size());
+            for (int index = 0; index < agents.size(); index++) {
+                final int agentIndex = index;
+                futures.add(executor.submit(() -> runAgent(agents.get(agentIndex), input, agentIndex)));
+            }
 
-            for (Future<AgentOutcome> future : futures) {
+            for (int index = 0; index < futures.size(); index++) {
                 try {
-                    outcomes.add(future.get());
+                    outcomes.add(futures.get(index).get());
                 } catch (Exception e) {
                     log.warn("Agent task interrupted or failed: {}", e.getMessage());
+                    outcomes.add(failed("agent@" + index, e.getMessage()));
                 }
             }
         }
@@ -79,10 +82,11 @@ public class OrchestratorAgent {
         return new OrchestrationResult(List.copyOf(results), List.copyOf(statuses));
     }
 
-    private AgentOutcome runAgent(ReviewAgent agent, ReviewInput input) {
-        String agentId = agent.getAgentType();
-        log.debug("Starting agent: {}", agentId);
+    private AgentOutcome runAgent(ReviewAgent agent, ReviewInput input, int index) {
+        String agentId = "agent@" + index;
         try {
+            agentId = agent.getAgentType();
+            log.debug("Starting agent: {}", agentId);
             List<ReviewResult> rawResults = agent.review(input);
             if (rawResults == null) {
                 return failed(agentId, "agent returned null results");

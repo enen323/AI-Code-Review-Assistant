@@ -33,15 +33,13 @@ public class ResultAggregator {
             return new AggregatedReport(prId, "No issues found.", 0, 0, 0, List.of());
         }
 
-        // Step 1: Deduplicate using (filePath, lineStart, lineEnd, category) as composite key.
-        // Keep the entry with the highest severity (lowest ordinal) when duplicates are found.
+        // Step 1: Deduplicate using filePath + positionType + effective line range + category.
+        // The higher severity wins; distinct suggestions are merged.
         Map<String, ReviewResult> deduped = new LinkedHashMap<>();
         for (ReviewResult result : rawResults) {
             String key = compositeKey(result);
             ReviewResult existing = deduped.get(key);
-            if (existing == null || result.severity().ordinal() < existing.severity().ordinal()) {
-                deduped.put(key, result);
-            }
+            deduped.put(key, existing == null ? result : merge(existing, result));
         }
 
         List<ReviewResult> uniqueResults = new ArrayList<>(deduped.values());
@@ -79,13 +77,67 @@ public class ResultAggregator {
     }
 
     /**
-     * Builds a composite deduplication key from result fields.
+     * Builds a composite deduplication key. The effective line range is the new
+     * range when present, otherwise the old range, otherwise 0-0 for file-level
+     * results; {@code positionType} keeps identical old/new numbers distinct.
      */
     private String compositeKey(ReviewResult result) {
+        int start;
+        int end;
+        if (result.newLineStart() > 0) {
+            start = result.newLineStart();
+            end = result.newLineEnd();
+        } else if (result.oldLineStart() > 0) {
+            start = result.oldLineStart();
+            end = result.oldLineEnd();
+        } else {
+            start = 0;
+            end = 0;
+        }
         return (result.filePath() != null ? result.filePath() : "") + "|"
-                + result.lineStart() + "|"
-                + result.lineEnd() + "|"
+                + result.positionType() + "|"
+                + start + "|"
+                + end + "|"
                 + (result.category() != null ? result.category() : "");
+    }
+
+    /**
+     * Merges two same-key results: the higher severity supplies the finding
+     * (title and description included), while distinct suggestions are appended.
+     */
+    private ReviewResult merge(ReviewResult current, ReviewResult incoming) {
+        ReviewResult winner = incoming.severity().ordinal() < current.severity().ordinal()
+                ? incoming : current;
+        ReviewResult other = winner == incoming ? current : incoming;
+        return new ReviewResult(
+                winner.agentId(),
+                winner.severity(),
+                winner.category(),
+                winner.filePath(),
+                winner.positionType(),
+                winner.oldLineStart(),
+                winner.oldLineEnd(),
+                winner.newLineStart(),
+                winner.newLineEnd(),
+                winner.title(),
+                winner.description(),
+                mergeSuggestions(winner.suggestion(), other.suggestion()));
+    }
+
+    private static String mergeSuggestions(String preferred, String other) {
+        String first = normalized(preferred);
+        String second = normalized(other);
+        if (first == null) {
+            return second == null ? preferred : second;
+        }
+        if (second == null || second.equals(first)) {
+            return preferred;
+        }
+        return first + " " + second;
+    }
+
+    private static String normalized(String text) {
+        return text == null || text.isBlank() ? null : text.trim();
     }
 
     /**

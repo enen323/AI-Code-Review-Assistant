@@ -1,6 +1,7 @@
 package com.ai.code.review.trigger;
 
 import com.ai.code.review.contract.CommentPublisher;
+import com.ai.code.review.contract.ReviewEventStore;
 import com.ai.code.review.memory.MemoryService;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
@@ -46,6 +47,9 @@ class WebhookRouteRemovalTest {
 
     @MockBean
     private MemoryService memoryService;
+
+    @MockBean
+    private ReviewEventStore reviewEventStore;
 
     @Test
     void githubWebhookRoutesAreRemovedAndGitlabRouteRemains() {

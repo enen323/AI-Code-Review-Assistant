@@ -182,4 +182,82 @@ class ResultAggregatorTest {
         assertTrue(summary.contains("0 minor"));
         assertTrue(summary.contains("2 files"));
     }
+
+    /**
+     * A static-analysis finding and an LLM finding for the same file, position,
+     * range and category collapse into one result.
+     */
+    @Test
+    void testDuplicateToolAndLlmFindingCollapses() {
+        ReviewResult tool = new ReviewResult("checkstyle", ReviewSeverity.MAJOR, "UNUSED_IMPORT",
+                "App.java", PositionType.NEW, 0, 0, 12, 12, "UnusedImport", "unused import", null);
+        ReviewResult llm = new ReviewResult("code-style", ReviewSeverity.MAJOR, "UNUSED_IMPORT",
+                "App.java", PositionType.NEW, 0, 0, 12, 12, "Unused import", "import is never used", "remove it");
+
+        AggregatedReport report = aggregator.aggregate(List.of(tool, llm), "pr-10");
+
+        assertEquals(1, report.results().size());
+        ReviewResult merged = report.results().getFirst();
+        assertEquals("unused import", merged.description(),
+                "the first finding supplies the description on equal severity");
+        assertEquals("remove it", merged.suggestion());
+    }
+
+    /**
+     * Differing severities on the same key keep the higher severity's finding
+     * while merging suggestions.
+     */
+    @Test
+    void testHigherSeverityWinsAndSuggestionsMerge() {
+        ReviewResult minor = new ReviewResult("code-style", ReviewSeverity.MINOR, "SQL_INJECTION",
+                "App.java", PositionType.NEW, 0, 0, 8, 8, "Lint note", "possible injection", "escape the input");
+        ReviewResult critical = new ReviewResult("security", ReviewSeverity.CRITICAL, "SQL_INJECTION",
+                "App.java", PositionType.NEW, 0, 0, 8, 8, "SQL Injection", "user input concatenated", "use parameters");
+
+        AggregatedReport report = aggregator.aggregate(List.of(minor, critical), "pr-11");
+
+        assertEquals(1, report.results().size());
+        ReviewResult merged = report.results().getFirst();
+        assertEquals(ReviewSeverity.CRITICAL, merged.severity());
+        assertEquals("security", merged.agentId());
+        assertEquals("use parameters escape the input", merged.suggestion());
+        assertEquals("user input concatenated", merged.description(),
+                "the higher-severity finding supplies the description");
+        assertEquals(1, report.criticalCount());
+    }
+
+    /**
+     * File-level results for the same file and category deduplicate on 0-0.
+     */
+    @Test
+    void testFileLevelResultsDeduplicate() {
+        ReviewResult first = new ReviewResult("security", ReviewSeverity.MAJOR, "ARCHITECTURE",
+                "App.java", PositionType.FILE, 0, 0, 0, 0, "Layering", "service imports controller", null);
+        ReviewResult second = new ReviewResult("architecture", ReviewSeverity.MAJOR, "ARCHITECTURE",
+                "App.java", PositionType.FILE, 0, 0, 0, 0, "Layering", "dependency direction is wrong", null);
+
+        AggregatedReport report = aggregator.aggregate(List.of(first, second), "pr-12");
+
+        assertEquals(1, report.results().size());
+        assertEquals("service imports controller", report.results().getFirst().description(),
+                "the first finding supplies the description on equal severity");
+    }
+
+    /**
+     * Old-line and new-line findings with identical numeric ranges stay distinct
+     * because the dedupe key includes positionType.
+     */
+    @Test
+    void testOldAndNewPositionsWithSameNumbersRemainDistinct() {
+        ReviewResult oldLine = new ReviewResult("logic", ReviewSeverity.MAJOR, "NULL_CHECK",
+                "App.java", PositionType.OLD, 5, 10, 0, 0, "Null check", "old-side issue", null);
+        ReviewResult newLine = new ReviewResult("logic", ReviewSeverity.MAJOR, "NULL_CHECK",
+                "App.java", PositionType.NEW, 0, 0, 5, 10, "Null check", "new-side issue", null);
+
+        AggregatedReport report = aggregator.aggregate(List.of(oldLine, newLine), "pr-13");
+
+        assertEquals(2, report.results().size());
+        assertTrue(report.results().stream().anyMatch(r -> r.positionType() == PositionType.OLD));
+        assertTrue(report.results().stream().anyMatch(r -> r.positionType() == PositionType.NEW));
+    }
 }

@@ -1,14 +1,17 @@
 package com.ai.code.review;
 
 import com.ai.code.review.aggregation.ResultAggregator;
+import com.ai.code.review.application.ReviewTaskEventListener;
 import com.ai.code.review.context.ContextBuilder;
 import com.ai.code.review.contract.AggregatedReport;
 import com.ai.code.review.contract.ChangeType;
 import com.ai.code.review.contract.ChangedFile;
 import com.ai.code.review.contract.CodeContext;
 import com.ai.code.review.contract.CommentPublisher;
+import com.ai.code.review.contract.MergeRequestMetadata;
 import com.ai.code.review.contract.OrchestrationResult;
 import com.ai.code.review.contract.ReviewAgent;
+import com.ai.code.review.contract.ReviewEventStore;
 import com.ai.code.review.contract.ReviewInput;
 import com.ai.code.review.contract.ReviewResult;
 import com.ai.code.review.contract.ReviewTask;
@@ -19,7 +22,6 @@ import com.ai.code.review.contract.ToolExecutionStatus;
 import com.ai.code.review.contract.TriggerEvent;
 import com.ai.code.review.memory.MemoryService;
 import com.ai.code.review.orchestration.OrchestratorAgent;
-import com.ai.code.review.orchestration.ReviewTaskEventListener;
 import com.ai.code.review.report.ReportGenerator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
@@ -99,6 +102,9 @@ class AiCodeReviewIntegrationTest {
 
     @MockBean
     private CommentPublisher commentPublisher;
+
+    @MockBean
+    private ReviewEventStore reviewEventStore;
 
     private ChatClient.ChatClientRequestSpec requestSpec;
     private ChatClient.CallResponseSpec callSpec;
@@ -177,6 +183,10 @@ class AiCodeReviewIntegrationTest {
 
         // Setup MemoryService mock — no rules are downgraded by default
         when(memoryService.isRuleDowngraded(anyString(), anyString())).thenReturn(false);
+
+        // Review pipeline: the claim succeeds and the MR head stays at the task SHA.
+        when(reviewEventStore.claim(anyString(), anyInt(), anyString(), any())).thenReturn(true);
+        when(scmClient.getMergeRequest("123", 42)).thenReturn(mergeRequestMetadata());
     }
 
     // -----------------------------------------------------------------------
@@ -265,7 +275,7 @@ class AiCodeReviewIntegrationTest {
                 .thenReturn(List.of(appChangedFile()));
 
         ReviewTaskEventListener target = AopTestUtils.getTargetObject(listener);
-        target.handleReviewTaskEvent(new ReviewTaskEvent(gitlabTask()));
+        target.onReviewTaskEvent(new ReviewTaskEvent(gitlabTask()));
 
         ArgumentCaptor<AggregatedReport> reportCaptor = ArgumentCaptor.forClass(AggregatedReport.class);
         ArgumentCaptor<String> markdownCaptor = ArgumentCaptor.forClass(String.class);
@@ -354,6 +364,13 @@ class AiCodeReviewIntegrationTest {
                 "gitlab", "123", "group/project", 42,
                 "Test MR", "Test description", "feature-branch", "main",
                 "abc123def456", "main-sha", TriggerEvent.GITLAB_MR_OPEN);
+    }
+
+    private MergeRequestMetadata mergeRequestMetadata() {
+        return new MergeRequestMetadata(
+                "gitlab", "123", "group/project", 42,
+                "Test MR", "Test description", "feature-branch", "main",
+                "abc123def456", "main-sha");
     }
 
     private ChangedFile appChangedFile() {
