@@ -1,5 +1,6 @@
 package com.ai.code.review.bootstrap;
 
+import com.ai.code.review.contract.CommentPublicationStore;
 import com.ai.code.review.contract.CommentPublisher;
 import com.ai.code.review.contract.ReviewEventStore;
 import com.ai.code.review.memory.MemoryService;
@@ -53,6 +54,9 @@ class WebhookRouteRemovalTest {
 
     @MockBean
     private ReviewEventStore reviewEventStore;
+
+    @MockBean
+    private CommentPublicationStore commentPublicationStore;
 
     @Test
     void githubWebhookRoutesAreRemovedAndGitlabRouteRemains() {

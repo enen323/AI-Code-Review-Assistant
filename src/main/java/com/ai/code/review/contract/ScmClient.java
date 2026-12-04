@@ -20,7 +20,7 @@ public interface ScmClient {
 
     Long publishSummaryComment(String repositoryId, int mergeRequestId, String body, Long existingCommentId, String marker);
 
-    void publishLineComment(String repositoryId, int mergeRequestId, LineComment comment, String marker);
+    PublishedComment publishLineComment(String repositoryId, int mergeRequestId, LineComment comment, String marker);
 
     Optional<PublishedComment> findCommentByMarker(String repositoryId, int mergeRequestId, String marker);
 }

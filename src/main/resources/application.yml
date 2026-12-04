@@ -1,12 +1,13 @@
 # ============================================================================
 # Default Application Configuration
 # ============================================================================
-# Active profile selection (set via SPRING_PROFILES_ACTIVE env var):
+# All secrets and endpoints come from environment variables; no private address
+# or credential is committed. Active profile selection (SPRING_PROFILES_ACTIVE):
 #   (none)  - default production-like config (requires PostgreSQL + AI API key)
 #   local   - local development (localhost DB, debug logging, shorter timeouts)
-#   ci      - CI pipeline (GitHub Actions friendly, reduced verbosity)
+#   ci      - CI pipeline (reduced verbosity)
 #
-# See: application-local.yml, application-ci.yml
+# See: application-local.example.yml, application-ci.yml
 # ============================================================================
 
 server:
@@ -16,17 +17,13 @@ spring:
   application:
     name: ai-code-review-assistant
 
-  # Secrets loaded from application-secrets.yml (env var references)
-  config:
-    import: optional:classpath:application-secrets.yml
-
   # -----------------------------------------------------------------------
   # AI Configuration
   # -----------------------------------------------------------------------
   ai:
     openai:
-      api-key: ${secrets.ai-api-key:}
-      base-url: ${secrets.ai-base-url:}
+      api-key: ${AI_API_KEY:}
+      base-url: ${AI_BASE_URL:}
       chat:
         options:
           model: deepseek-v4-flash
@@ -39,14 +36,12 @@ spring:
   # -----------------------------------------------------------------------
   # Datasource Configuration
   # -----------------------------------------------------------------------
-  # Override the URL for your environment via env var or profile:
-  #   local profile: jdbc:postgresql://localhost:5432/ai_code_review
-  #   ci    profile: jdbc:postgresql://localhost:5432/ai_code_review
-  #   env   var:    SPRING_DATASOURCE_URL=jdbc:postgresql://<host>:5432/ai_code_review
+  # Override the URL for your environment via SPRING_DATASOURCE_URL:
+  #   jdbc:postgresql://<host>:5432/<database>
   datasource:
-    url: "jdbc:postgresql://192.168.100.128:5432/ai_code_review"
-    username: ${secrets.db-username:}
-    password: ${secrets.db-password:}
+    url: "${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ai_code_review}"
+    username: ${DB_USERNAME:}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
 
   # -----------------------------------------------------------------------
@@ -55,7 +50,7 @@ spring:
   jpa:
     hibernate:
       # Use "validate" in production to detect entity/schema drift.
-      # Use "update" locally (see application-local.yml).
+      # Use "update" locally (see application-local.example.yml).
       ddl-auto: validate
     show-sql: false
     properties:
@@ -70,6 +65,16 @@ spring:
     enabled: true
     locations: classpath:db/migration
     baseline-on-migrate: true
+
+# -----------------------------------------------------------------------
+# GitLab Integration Configuration
+# -----------------------------------------------------------------------
+gitlab:
+  base-url: ${GITLAB_BASE_URL:}
+  token: ${GITLAB_TOKEN:}
+  webhook-secret: ${GITLAB_WEBHOOK_SECRET:}
+  connect-timeout: 10s
+  read-timeout: 30s
 
 # -----------------------------------------------------------------------
 # Logging Configuration
@@ -91,16 +96,3 @@ management:
   endpoint:
     health:
       show-details: always
-
-# -----------------------------------------------------------------------
-# GitHub Integration Configuration
-# -----------------------------------------------------------------------
-github:
-  api:
-    token: ${secrets.github-api-token:}
-    webhook:
-      secret: ${secrets.github-webhook-secret:}
-    proxy:
-      host: ${secrets.github-proxy-host:}
-      port: ${secrets.github-proxy-port:}
-

@@ -7,6 +7,7 @@ import com.ai.code.review.contract.AggregatedReport;
 import com.ai.code.review.contract.ChangeType;
 import com.ai.code.review.contract.ChangedFile;
 import com.ai.code.review.contract.CodeContext;
+import com.ai.code.review.contract.CommentPublicationStore;
 import com.ai.code.review.contract.CommentPublisher;
 import com.ai.code.review.contract.MergeRequestMetadata;
 import com.ai.code.review.contract.OrchestrationResult;
@@ -105,6 +106,9 @@ class AiCodeReviewIntegrationTest {
 
     @MockBean
     private ReviewEventStore reviewEventStore;
+
+    @MockBean
+    private CommentPublicationStore commentPublicationStore;
 
     private ChatClient.ChatClientRequestSpec requestSpec;
     private ChatClient.CallResponseSpec callSpec;

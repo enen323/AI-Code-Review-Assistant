@@ -152,13 +152,16 @@ public class GitLabScmClient implements ScmClient {
     }
 
     @Override
-    public void publishLineComment(String repositoryId, int mergeRequestId, LineComment comment, String marker) {
+    public PublishedComment publishLineComment(String repositoryId, int mergeRequestId, LineComment comment,
+                                               String marker) {
+        String body = withMarker(comment.body(), marker);
         String notesBase = "/api/v4/projects/" + encode(repositoryId)
                 + "/merge_requests/" + mergeRequestId + "/notes";
 
         if (comment.positionType() == PositionType.FILE) {
-            sendString(POST(notesBase, Map.of("body", comment.body())));
-            return;
+            JsonNode note = parse(sendString(POST(notesBase, Map.of("body", body))).body());
+            return new PublishedComment(repositoryId, mergeRequestId, null, marker, "file",
+                    note.path("discussion_id").asText(null), noteId(note));
         }
 
         DiffRefs refs = resolveDiffRefs(repositoryId, mergeRequestId);
@@ -176,12 +179,25 @@ public class GitLabScmClient implements ScmClient {
         }
 
         Map<String, Object> discussion = new LinkedHashMap<>();
-        discussion.put("body", comment.body());
+        discussion.put("body", body);
         discussion.put("position", position);
 
         String discussionsBase = "/api/v4/projects/" + encode(repositoryId)
                 + "/merge_requests/" + mergeRequestId + "/discussions";
-        sendString(POST(discussionsBase, discussion));
+        JsonNode created = parse(sendString(POST(discussionsBase, discussion)).body());
+        JsonNode notes = created.path("notes");
+        String noteId = notes.isArray() && !notes.isEmpty() ? noteId(notes.get(0)) : null;
+        return new PublishedComment(repositoryId, mergeRequestId, null, marker, "line",
+                created.path("id").asText(null), noteId);
+    }
+
+    private static String withMarker(String body, String marker) {
+        return body + "\n\n<!-- " + marker + " -->";
+    }
+
+    private static String noteId(JsonNode note) {
+        JsonNode id = note.path("id");
+        return id.isMissingNode() || id.isNull() ? null : String.valueOf(id.asLong());
     }
 
     @Override

@@ -289,15 +289,21 @@ class GitLabScmClientTest {
             return notFound();
         };
 
-        client.publishLineComment("123", 42,
+        PublishedComment published = client.publishLineComment("123", 42,
                 new LineComment("src/A.java", PositionType.NEW, 0, 10, "finding"), "marker");
 
+        assertEquals("disc-1", published.discussionId());
+        assertEquals("777", published.noteId());
+        assertEquals("line", published.kind());
         assertEquals(2, requests.size());
         RecordedRequest post = requests.get(1);
         assertEquals("POST", post.method());
         assertEquals("/api/v4/projects/123/merge_requests/42/discussions", post.path());
 
-        JsonNode position = parse(post.body()).path("position");
+        JsonNode body = parse(post.body());
+        assertTrue(body.path("body").asText().contains("<!-- marker -->"),
+                "the marker must be embedded in the comment body for idempotent lookup");
+        JsonNode position = body.path("position");
         assertEquals("text", position.path("position_type").asText());
         assertEquals("base-sha", position.path("base_sha").asText());
         assertEquals("target-sha", position.path("start_sha").asText());
@@ -320,10 +326,13 @@ class GitLabScmClientTest {
             return notFound();
         };
 
-        client.publishLineComment("123", 42,
+        PublishedComment published = client.publishLineComment("123", 42,
                 new LineComment("src/A.java", PositionType.OLD, 5, 0, "finding"), "marker");
 
+        assertEquals("disc-1", published.discussionId());
+        assertEquals("777", published.noteId());
         RecordedRequest post = requests.get(1);
+        assertTrue(parse(post.body()).path("body").asText().contains("<!-- marker -->"));
         JsonNode position = parse(post.body()).path("position");
         assertEquals("text", position.path("position_type").asText());
         assertEquals(5, position.path("old_line").asInt());
@@ -339,15 +348,19 @@ class GitLabScmClientTest {
             return notFound();
         };
 
-        client.publishLineComment("123", 42,
+        PublishedComment published = client.publishLineComment("123", 42,
                 new LineComment("src/A.java", PositionType.FILE, 0, 0, "file comment"), "marker");
 
+        assertNull(published.discussionId());
+        assertEquals("888", published.noteId());
+        assertEquals("file", published.kind());
         assertEquals(1, requests.size());
         RecordedRequest post = requests.get(0);
         assertEquals("POST", post.method());
         assertEquals("/api/v4/projects/123/merge_requests/42/notes", post.path());
         JsonNode body = parse(post.body());
-        assertEquals("file comment", body.path("body").asText());
+        assertTrue(body.path("body").asText().startsWith("file comment"));
+        assertTrue(body.path("body").asText().contains("<!-- marker -->"));
         assertTrue(body.path("position").isMissingNode());
     }
 

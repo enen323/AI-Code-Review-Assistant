@@ -120,13 +120,16 @@ The quality gate can also be run locally:
 
 ## Configuration
 
-| Variable                 | Required | Description                              |
-|--------------------------|----------|------------------------------------------|
-| `AI_API_KEY`             | Yes      | AI provider API key                      |
-| `DB_USERNAME`            | No       | PostgreSQL username (default: postgres)  |
-| `DB_PASSWORD`            | No       | PostgreSQL password (default: postgres)  |
-| `GITHUB_API_TOKEN`       | No       | GitHub token for PR comments             |
-| `GITHUB_WEBHOOK_SECRET`  | No       | Webhook secret for payload verification  |
+| Variable                 | Required | Description                                        |
+|--------------------------|----------|----------------------------------------------------|
+| `AI_API_KEY`             | Yes      | AI provider API key                                |
+| `AI_BASE_URL`            | No       | AI provider base URL override                      |
+| `SPRING_DATASOURCE_URL`  | No       | JDBC URL (default: `jdbc:postgresql://localhost:5432/ai_code_review`) |
+| `DB_USERNAME`            | No       | PostgreSQL username                                |
+| `DB_PASSWORD`            | No       | PostgreSQL password                                |
+| `GITLAB_BASE_URL`        | Yes      | GitLab instance base URL                           |
+| `GITLAB_TOKEN`           | Yes      | GitLab API token for merge-request comments        |
+| `GITLAB_WEBHOOK_SECRET`  | Yes      | Shared token for GitLab webhook verification       |
 
 ## License
 

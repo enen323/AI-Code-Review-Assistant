@@ -39,9 +39,16 @@ jobs:
         run: mvn -B clean verify
         env:
           AI_API_KEY: ${{ secrets.AI_API_KEY || '' }}
+          AI_BASE_URL: ''
           SPRING_PROFILES_ACTIVE: ci
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/ai_code_review
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
+          # GitLab settings are not used by the test build; empty placeholders
+          # keep the configuration portable without committing credentials.
+          GITLAB_BASE_URL: ''
+          GITLAB_TOKEN: ''
+          GITLAB_WEBHOOK_SECRET: ''
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

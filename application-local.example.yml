@@ -1,0 +1,33 @@
+# ---------------------------------------------------------------------------
+# Local development example — copy to application-local.yml (git-ignored).
+#
+# Never commit real secrets. Every sensitive value is read from an environment
+# variable, so this file only documents the var names and local defaults.
+# ---------------------------------------------------------------------------
+
+spring:
+  datasource:
+    # SPRING_DATASOURCE_URL overrides this default.
+    url: jdbc:postgresql://localhost:5432/ai_code_review
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+
+  ai:
+    openai:
+      # AI_API_KEY is required; AI_BASE_URL is optional.
+      api-key: ${AI_API_KEY:}
+      base-url: ${AI_BASE_URL:}
+
+gitlab:
+  base-url: ${GITLAB_BASE_URL:http://localhost:8080}
+  token: ${GITLAB_TOKEN:}
+  webhook-secret: ${GITLAB_WEBHOOK_SECRET:}
+
+logging:
+  level:
+    com.ai.code.review: DEBUG
