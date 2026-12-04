@@ -1,5 +1,6 @@
 package com.ai.code.review.agent.architecture;
 
+import com.ai.code.review.agent.PromptContext;
 import com.ai.code.review.contract.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ import static org.mockito.Mockito.*;
 class ArchitectureAgentTest {
 
     private static final String FILE_PATH = "src/main/java/com/example/controller/UserController.java";
+    private static final PromptContext PROMPT_CONTEXT = new PromptContext(PromptContext.DEFAULT_MAX_CONTEXT_CHARS);
 
     private ChatClient chatClient;
     private ChatClient.ChatClientRequestSpec requestSpec;
@@ -58,7 +60,7 @@ class ArchitectureAgentTest {
 
     @Test
     void testAgentTypeIsArchitecture() {
-        ArchitectureAgent agent = new ArchitectureAgent(chatClient);
+        ArchitectureAgent agent = new ArchitectureAgent(chatClient, PROMPT_CONTEXT);
         assertEquals("architecture", agent.getAgentType());
     }
 
@@ -79,7 +81,7 @@ class ArchitectureAgentTest {
                 }
                 """);
 
-        ArchitectureAgent agent = new ArchitectureAgent(chatClient);
+        ArchitectureAgent agent = new ArchitectureAgent(chatClient, PROMPT_CONTEXT);
         List<ReviewResult> results = agent.review(input(createSampleContext("pr-1"), emptyReport()));
 
         assertEquals(1, results.size());
@@ -94,7 +96,7 @@ class ArchitectureAgentTest {
     void testSystemPromptContainsArchitectureContext() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        new ArchitectureAgent(chatClient).review(input(createSampleContext("pr-2"), emptyReport()));
+        new ArchitectureAgent(chatClient, PROMPT_CONTEXT).review(input(createSampleContext("pr-2"), emptyReport()));
 
         verify(systemSpec).text(argThat((String prompt) ->
                 prompt.contains("Layering Violations")
@@ -113,7 +115,7 @@ class ArchitectureAgentTest {
                 List.of("checkstyle timed out"),
                 Duration.ofMillis(5));
 
-        new ArchitectureAgent(chatClient).review(input(createSampleContext("pr-3"), report));
+        new ArchitectureAgent(chatClient, PROMPT_CONTEXT).review(input(createSampleContext("pr-3"), report));
 
         verify(userSpec).text(argThat((String prompt) ->
                 prompt.contains("pr-3")
@@ -141,7 +143,7 @@ class ArchitectureAgentTest {
                 }
                 """);
 
-        List<ReviewResult> results = new ArchitectureAgent(chatClient)
+        List<ReviewResult> results = new ArchitectureAgent(chatClient, PROMPT_CONTEXT)
                 .review(input(createSampleContext("pr-4"), emptyReport()));
 
         assertTrue(results.isEmpty());
@@ -151,7 +153,7 @@ class ArchitectureAgentTest {
     void testLlmFailurePropagatesToOrchestrator() {
         when(callSpec.content()).thenThrow(new RuntimeException("LLM API error"));
 
-        ArchitectureAgent agent = new ArchitectureAgent(chatClient);
+        ArchitectureAgent agent = new ArchitectureAgent(chatClient, PROMPT_CONTEXT);
         ReviewInput input = input(createSampleContext("pr-5"), emptyReport());
 
         RuntimeException error = assertThrows(RuntimeException.class, () -> agent.review(input));
@@ -162,10 +164,36 @@ class ArchitectureAgentTest {
     void testEmptyLlmResultsReturnNoFindings() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        List<ReviewResult> results = new ArchitectureAgent(chatClient)
+        List<ReviewResult> results = new ArchitectureAgent(chatClient, PROMPT_CONTEXT)
                 .review(input(createSampleContext("pr-6"), emptyReport()));
 
         assertTrue(results.isEmpty());
+    }
+
+    @Test
+    void testUserPromptContainsBoundedRelatedFileContent() {
+        when(callSpec.content()).thenReturn(emptyReviewJson());
+        List<RelatedFile> relatedFiles = IntStream.range(0, 20)
+                .mapToObj(i -> new RelatedFile("src/main/java/Related" + i + ".java",
+                        DependencyEdgeType.IMPORT, "class Related" + i + " { }", false))
+                .toList();
+        CodeContext context = new CodeContext(
+                "pr-7", createSampleContext("pr-7").changedFiles(),
+                createSampleContext("pr-7").diffBlocks(), List.of(), relatedFiles,
+                null, null, false, List.of());
+
+        new ArchitectureAgent(chatClient, new PromptContext(400))
+                .review(input(context, emptyReport()));
+
+        verify(userSpec).text(argThat((String prompt) -> {
+            int start = prompt.indexOf("## Related files");
+            int next = prompt.indexOf("\n## ", start + 1);
+            String section = next < 0 ? prompt.substring(start) : prompt.substring(start, next);
+            return prompt.contains("### src/main/java/Related0.java (IMPORT)")
+                    && prompt.contains("class Related0 { }")
+                    && section.contains("truncated")
+                    && section.length() <= 400;
+        }));
     }
 
     private static ReviewInput input(CodeContext context, StaticAnalysisReport report) {

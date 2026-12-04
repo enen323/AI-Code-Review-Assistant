@@ -1,5 +1,6 @@
 package com.ai.code.review.agent.codestyle;
 
+import com.ai.code.review.agent.PromptContext;
 import com.ai.code.review.agent.ReviewResultValidator;
 import com.ai.code.review.agent.StaticFindingSelector;
 import com.ai.code.review.agent.ValidationResult;
@@ -30,11 +31,14 @@ public class CodeStyleAgent implements ReviewAgent {
 
     private final ChatClient chatClient;
     private final StaticFindingSelector staticFindingSelector;
+    private final PromptContext promptContext;
     private final ReviewResultValidator validator = new ReviewResultValidator();
 
-    public CodeStyleAgent(ChatClient chatClient, StaticFindingSelector staticFindingSelector) {
+    public CodeStyleAgent(ChatClient chatClient, StaticFindingSelector staticFindingSelector,
+                          PromptContext promptContext) {
         this.chatClient = chatClient;
         this.staticFindingSelector = staticFindingSelector;
+        this.promptContext = promptContext;
     }
 
     @Override
@@ -129,8 +133,8 @@ public class CodeStyleAgent implements ReviewAgent {
     private String buildUserPrompt(ReviewInput input) {
         CodeContext context = input.context();
         StringBuilder sb = new StringBuilder();
-        sb.append("Review the following pull request for code style issues.\n");
-        sb.append("PR ID: ").append(context.prId()).append("\n\n");
+        sb.append("Review the following merge request for code style issues.\n");
+        sb.append("Merge request: ").append(context.prId()).append("\n\n");
 
         if (context.changedFiles() != null && !context.changedFiles().isEmpty()) {
             sb.append("## Changed Files\n");
@@ -145,6 +149,8 @@ public class CodeStyleAgent implements ReviewAgent {
         }
 
         appendDiffBlocks(sb, context);
+        sb.append(promptContext.surroundingCode(context));
+        sb.append(promptContext.relatedFiles(context));
         appendDependencyContext(sb, context);
         appendStaticFindings(sb, input);
 

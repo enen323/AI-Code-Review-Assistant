@@ -1,5 +1,6 @@
 package com.ai.code.review.agent.security;
 
+import com.ai.code.review.agent.PromptContext;
 import com.ai.code.review.agent.StaticFindingSelector;
 import com.ai.code.review.contract.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +25,7 @@ import static org.mockito.Mockito.*;
 class SecurityAgentTest {
 
     private static final String FILE_PATH = "src/main/java/com/example/UserRepository.java";
+    private static final PromptContext PROMPT_CONTEXT = new PromptContext(PromptContext.DEFAULT_MAX_CONTEXT_CHARS);
 
     private ChatClient chatClient;
     private ChatClient.ChatClientRequestSpec requestSpec;
@@ -60,7 +62,7 @@ class SecurityAgentTest {
 
     @Test
     void testAgentTypeIsSecurity() {
-        SecurityAgent agent = new SecurityAgent(chatClient, selector);
+        SecurityAgent agent = new SecurityAgent(chatClient, selector, PROMPT_CONTEXT);
         assertEquals("security", agent.getAgentType());
     }
 
@@ -81,7 +83,7 @@ class SecurityAgentTest {
                 }
                 """);
 
-        SecurityAgent agent = new SecurityAgent(chatClient, selector);
+        SecurityAgent agent = new SecurityAgent(chatClient, selector, PROMPT_CONTEXT);
         List<ReviewResult> results = agent.review(input(createSampleContext("pr-1"), emptyReport()));
 
         assertEquals(1, results.size());
@@ -99,7 +101,7 @@ class SecurityAgentTest {
     void testSystemPromptContainsSecurityContext() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        new SecurityAgent(chatClient, selector).review(input(createSampleContext("pr-2"), emptyReport()));
+        new SecurityAgent(chatClient, selector, PROMPT_CONTEXT).review(input(createSampleContext("pr-2"), emptyReport()));
 
         verify(systemSpec).text(argThat((String prompt) ->
                 prompt.contains("security")
@@ -112,10 +114,29 @@ class SecurityAgentTest {
     void testUserPromptContainsCodeContext() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        new SecurityAgent(chatClient, selector).review(input(createSampleContext("pr-3"), emptyReport()));
+        new SecurityAgent(chatClient, selector, PROMPT_CONTEXT).review(input(createSampleContext("pr-3"), emptyReport()));
 
         verify(userSpec).text(argThat((String prompt) ->
                 prompt.contains("pr-3") && prompt.contains("Changed Files")));
+    }
+
+    @Test
+    void testUserPromptContainsSurroundingCodeWithLineNumbers() {
+        when(callSpec.content()).thenReturn(emptyReviewJson());
+        CodeContext sample = createSampleContext("pr-9");
+        CodeContext context = new CodeContext(
+                "pr-9", sample.changedFiles(), sample.diffBlocks(),
+                List.of(new ContextWindow(FILE_PATH, 40, 42,
+                        List.of("    public User findUser(String id) {", "        return null;", "    }"), false)),
+                List.of(), null, null, false, List.of());
+
+        new SecurityAgent(chatClient, selector, PROMPT_CONTEXT).review(input(context, emptyReport()));
+
+        verify(userSpec).text(argThat((String prompt) ->
+                prompt.contains("## Surrounding Code")
+                        && prompt.contains("### " + FILE_PATH + ":40-42")
+                        && prompt.contains("40:     public User findUser(String id) {")
+                        && prompt.contains("42:     }")));
     }
 
     @Test
@@ -132,7 +153,7 @@ class SecurityAgentTest {
                 List.of(),
                 Duration.ofMillis(1));
 
-        new SecurityAgent(chatClient, selector).review(input(createSampleContext("pr-4"), report));
+        new SecurityAgent(chatClient, selector, PROMPT_CONTEXT).review(input(createSampleContext("pr-4"), report));
 
         verify(userSpec).text(argThat((String prompt) ->
                 prompt.contains("Static Analysis Findings (SpotBugs")
@@ -157,7 +178,7 @@ class SecurityAgentTest {
                 }
                 """);
 
-        List<ReviewResult> results = new SecurityAgent(chatClient, selector)
+        List<ReviewResult> results = new SecurityAgent(chatClient, selector, PROMPT_CONTEXT)
                 .review(input(createSampleContext("pr-5"), emptyReport()));
 
         assertTrue(results.isEmpty(), "Hallucinated path must be rejected");
@@ -180,7 +201,7 @@ class SecurityAgentTest {
                 }
                 """);
 
-        List<ReviewResult> results = new SecurityAgent(chatClient, selector)
+        List<ReviewResult> results = new SecurityAgent(chatClient, selector, PROMPT_CONTEXT)
                 .review(input(createSampleContext("pr-6"), emptyReport()));
 
         assertTrue(results.isEmpty(), "Line overflow must be rejected");
@@ -190,7 +211,7 @@ class SecurityAgentTest {
     void testLlmFailurePropagatesToOrchestrator() {
         when(callSpec.content()).thenThrow(new RuntimeException("LLM API error"));
 
-        SecurityAgent agent = new SecurityAgent(chatClient, selector);
+        SecurityAgent agent = new SecurityAgent(chatClient, selector, PROMPT_CONTEXT);
         ReviewInput input = input(createSampleContext("pr-7"), emptyReport());
 
         RuntimeException error = assertThrows(RuntimeException.class, () -> agent.review(input));
@@ -201,7 +222,7 @@ class SecurityAgentTest {
     void testEmptyLlmResultsReturnNoFindings() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        List<ReviewResult> results = new SecurityAgent(chatClient, selector)
+        List<ReviewResult> results = new SecurityAgent(chatClient, selector, PROMPT_CONTEXT)
                 .review(input(createSampleContext("pr-8"), emptyReport()));
 
         assertTrue(results.isEmpty());

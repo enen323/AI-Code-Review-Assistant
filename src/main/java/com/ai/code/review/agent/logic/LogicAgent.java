@@ -1,5 +1,6 @@
 package com.ai.code.review.agent.logic;
 
+import com.ai.code.review.agent.PromptContext;
 import com.ai.code.review.agent.ReviewResultValidator;
 import com.ai.code.review.agent.ValidationResult;
 import com.ai.code.review.contract.*;
@@ -26,10 +27,12 @@ public class LogicAgent implements ReviewAgent {
     private static final Logger log = LoggerFactory.getLogger(LogicAgent.class);
 
     private final ChatClient chatClient;
+    private final PromptContext promptContext;
     private final ReviewResultValidator validator = new ReviewResultValidator();
 
-    public LogicAgent(ChatClient chatClient) {
+    public LogicAgent(ChatClient chatClient, PromptContext promptContext) {
         this.chatClient = chatClient;
+        this.promptContext = promptContext;
     }
 
     @Override
@@ -126,8 +129,8 @@ public class LogicAgent implements ReviewAgent {
 
     private String buildUserPrompt(CodeContext context) {
         StringBuilder sb = new StringBuilder();
-        sb.append("Review the following pull request for logic errors and bugs.\n");
-        sb.append("PR ID: ").append(context.prId()).append("\n\n");
+        sb.append("Review the following merge request for logic errors and bugs.\n");
+        sb.append("Merge request: ").append(context.prId()).append("\n\n");
 
         if (context.changedFiles() != null && !context.changedFiles().isEmpty()) {
             sb.append("## Changed Files\n");
@@ -153,6 +156,9 @@ public class LogicAgent implements ReviewAgent {
                 sb.append("```\n\n");
             }
         }
+
+        sb.append(promptContext.surroundingCode(context));
+        sb.append(promptContext.relatedFiles(context));
 
         if (context.dependencyGraph() != null) {
             sb.append("## Dependency Context\n");

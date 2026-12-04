@@ -1,5 +1,6 @@
 package com.ai.code.review.agent.codestyle;
 
+import com.ai.code.review.agent.PromptContext;
 import com.ai.code.review.agent.StaticFindingSelector;
 import com.ai.code.review.contract.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +25,7 @@ import static org.mockito.Mockito.*;
 class CodeStyleAgentTest {
 
     private static final String FILE_PATH = "src/main/java/com/example/MyClass.java";
+    private static final PromptContext PROMPT_CONTEXT = new PromptContext(PromptContext.DEFAULT_MAX_CONTEXT_CHARS);
 
     private ChatClient chatClient;
     private ChatClient.ChatClientRequestSpec requestSpec;
@@ -60,7 +62,7 @@ class CodeStyleAgentTest {
 
     @Test
     void testAgentTypeIsCodeStyle() {
-        CodeStyleAgent agent = new CodeStyleAgent(chatClient, selector);
+        CodeStyleAgent agent = new CodeStyleAgent(chatClient, selector, PROMPT_CONTEXT);
         assertEquals("code-style", agent.getAgentType());
     }
 
@@ -81,7 +83,7 @@ class CodeStyleAgentTest {
                 }
                 """);
 
-        CodeStyleAgent agent = new CodeStyleAgent(chatClient, selector);
+        CodeStyleAgent agent = new CodeStyleAgent(chatClient, selector, PROMPT_CONTEXT);
         List<ReviewResult> results = agent.review(input(createSampleContext("pr-1"), emptyReport()));
 
         assertEquals(1, results.size());
@@ -97,7 +99,7 @@ class CodeStyleAgentTest {
     void testSystemPromptContainsCodeStyleContext() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        new CodeStyleAgent(chatClient, selector).review(input(createSampleContext("pr-2"), emptyReport()));
+        new CodeStyleAgent(chatClient, selector, PROMPT_CONTEXT).review(input(createSampleContext("pr-2"), emptyReport()));
 
         verify(systemSpec).text(argThat((String prompt) ->
                 prompt.contains("Naming Conventions")
@@ -110,7 +112,7 @@ class CodeStyleAgentTest {
     void testUserPromptContainsCodeContext() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        new CodeStyleAgent(chatClient, selector).review(input(createSampleContext("pr-3"), emptyReport()));
+        new CodeStyleAgent(chatClient, selector, PROMPT_CONTEXT).review(input(createSampleContext("pr-3"), emptyReport()));
 
         verify(userSpec).text(argThat((String prompt) ->
                 prompt.contains("pr-3") && prompt.contains("Changed Files")));
@@ -130,7 +132,7 @@ class CodeStyleAgentTest {
                 List.of(),
                 Duration.ofMillis(1));
 
-        new CodeStyleAgent(chatClient, selector).review(input(createSampleContext("pr-4"), report));
+        new CodeStyleAgent(chatClient, selector, PROMPT_CONTEXT).review(input(createSampleContext("pr-4"), report));
 
         verify(userSpec).text(argThat((String prompt) ->
                 prompt.contains("Static Analysis Findings (Checkstyle")
@@ -155,7 +157,7 @@ class CodeStyleAgentTest {
                 }
                 """);
 
-        List<ReviewResult> results = new CodeStyleAgent(chatClient, selector)
+        List<ReviewResult> results = new CodeStyleAgent(chatClient, selector, PROMPT_CONTEXT)
                 .review(input(createSampleContext("pr-5"), emptyReport()));
 
         assertTrue(results.isEmpty());
@@ -165,7 +167,7 @@ class CodeStyleAgentTest {
     void testLlmFailurePropagatesToOrchestrator() {
         when(callSpec.content()).thenThrow(new RuntimeException("LLM API error"));
 
-        CodeStyleAgent agent = new CodeStyleAgent(chatClient, selector);
+        CodeStyleAgent agent = new CodeStyleAgent(chatClient, selector, PROMPT_CONTEXT);
         ReviewInput input = input(createSampleContext("pr-6"), emptyReport());
 
         RuntimeException error = assertThrows(RuntimeException.class, () -> agent.review(input));
@@ -176,7 +178,7 @@ class CodeStyleAgentTest {
     void testEmptyLlmResultsReturnNoFindings() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        List<ReviewResult> results = new CodeStyleAgent(chatClient, selector)
+        List<ReviewResult> results = new CodeStyleAgent(chatClient, selector, PROMPT_CONTEXT)
                 .review(input(createSampleContext("pr-7"), emptyReport()));
 
         assertTrue(results.isEmpty());

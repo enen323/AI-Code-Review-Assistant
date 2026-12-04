@@ -1,5 +1,6 @@
 package com.ai.code.review;
 
+import com.ai.code.review.agent.PromptContext;
 import com.ai.code.review.agent.StaticFindingSelector;
 import com.ai.code.review.agent.codestyle.CodeStyleAgent;
 import com.ai.code.review.agent.security.SecurityAgent;
@@ -80,6 +81,9 @@ import static org.mockito.Mockito.when;
  */
 class StaticAnalysisAcceptanceTest {
 
+    private static final PromptContext PROMPT_CONTEXT =
+            new PromptContext(PromptContext.DEFAULT_MAX_CONTEXT_CHARS);
+
     private static final String FILE_PATH = "src/main/java/com/example/App.java";
     private static final String SPOTBUGS_RULE = "DM_DEFAULT_ENCODING";
     private static final int SPOTBUGS_LINE = 8;
@@ -125,9 +129,9 @@ class StaticAnalysisAcceptanceTest {
         ReviewInput input = new ReviewInput(codeContext(), staticAnalysis(result));
 
         List<String> securityPrompts = new ArrayList<>();
-        new SecurityAgent(capturingChatClient(securityPrompts), new StaticFindingSelector(50)).review(input);
+        new SecurityAgent(capturingChatClient(securityPrompts), new StaticFindingSelector(50), PROMPT_CONTEXT).review(input);
         List<String> codeStylePrompts = new ArrayList<>();
-        new CodeStyleAgent(capturingChatClient(codeStylePrompts), new StaticFindingSelector(50)).review(input);
+        new CodeStyleAgent(capturingChatClient(codeStylePrompts), new StaticFindingSelector(50), PROMPT_CONTEXT).review(input);
 
         assertEquals(1, securityPrompts.size());
         String securityPrompt = securityPrompts.getFirst();

@@ -1,5 +1,6 @@
 package com.ai.code.review.agent.logic;
 
+import com.ai.code.review.agent.PromptContext;
 import com.ai.code.review.contract.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import static org.mockito.Mockito.*;
 class LogicAgentTest {
 
     private static final String FILE_PATH = "src/main/java/com/example/OrderService.java";
+    private static final PromptContext PROMPT_CONTEXT = new PromptContext(PromptContext.DEFAULT_MAX_CONTEXT_CHARS);
 
     private ChatClient chatClient;
     private ChatClient.ChatClientRequestSpec requestSpec;
@@ -57,7 +59,7 @@ class LogicAgentTest {
 
     @Test
     void testAgentTypeIsLogic() {
-        LogicAgent agent = new LogicAgent(chatClient);
+        LogicAgent agent = new LogicAgent(chatClient, PROMPT_CONTEXT);
         assertEquals("logic", agent.getAgentType());
     }
 
@@ -78,7 +80,7 @@ class LogicAgentTest {
                 }
                 """);
 
-        LogicAgent agent = new LogicAgent(chatClient);
+        LogicAgent agent = new LogicAgent(chatClient, PROMPT_CONTEXT);
         List<ReviewResult> results = agent.review(input(createSampleContext("pr-1")));
 
         assertEquals(1, results.size());
@@ -95,7 +97,7 @@ class LogicAgentTest {
     void testSystemPromptContainsBugDetectionContext() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        new LogicAgent(chatClient).review(input(createSampleContext("pr-2")));
+        new LogicAgent(chatClient, PROMPT_CONTEXT).review(input(createSampleContext("pr-2")));
 
         verify(systemSpec).text(argThat((String prompt) ->
                 prompt.contains("bug")
@@ -108,7 +110,7 @@ class LogicAgentTest {
     void testUserPromptContainsCodeContext() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        new LogicAgent(chatClient).review(input(createSampleContext("pr-3")));
+        new LogicAgent(chatClient, PROMPT_CONTEXT).review(input(createSampleContext("pr-3")));
 
         verify(userSpec).text(argThat((String prompt) ->
                 prompt.contains("pr-3") && prompt.contains("Changed Files")));
@@ -131,7 +133,7 @@ class LogicAgentTest {
                 }
                 """);
 
-        List<ReviewResult> results = new LogicAgent(chatClient).review(input(createSampleContext("pr-4")));
+        List<ReviewResult> results = new LogicAgent(chatClient, PROMPT_CONTEXT).review(input(createSampleContext("pr-4")));
 
         assertTrue(results.isEmpty());
     }
@@ -140,7 +142,7 @@ class LogicAgentTest {
     void testLlmFailurePropagatesToOrchestrator() {
         when(callSpec.content()).thenThrow(new RuntimeException("LLM API error"));
 
-        LogicAgent agent = new LogicAgent(chatClient);
+        LogicAgent agent = new LogicAgent(chatClient, PROMPT_CONTEXT);
         ReviewInput input = input(createSampleContext("pr-5"));
 
         RuntimeException error = assertThrows(RuntimeException.class, () -> agent.review(input));
@@ -151,7 +153,7 @@ class LogicAgentTest {
     void testEmptyLlmResultsReturnNoFindings() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
 
-        List<ReviewResult> results = new LogicAgent(chatClient).review(input(createSampleContext("pr-6")));
+        List<ReviewResult> results = new LogicAgent(chatClient, PROMPT_CONTEXT).review(input(createSampleContext("pr-6")));
 
         assertTrue(results.isEmpty());
     }

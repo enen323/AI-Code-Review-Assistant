@@ -1,5 +1,6 @@
 package com.ai.code.review.agent.architecture;
 
+import com.ai.code.review.agent.PromptContext;
 import com.ai.code.review.agent.ReviewResultValidator;
 import com.ai.code.review.agent.ValidationResult;
 import com.ai.code.review.contract.*;
@@ -28,10 +29,12 @@ public class ArchitectureAgent implements ReviewAgent {
     private static final int MAX_DIAGNOSTICS = 5;
 
     private final ChatClient chatClient;
+    private final PromptContext promptContext;
     private final ReviewResultValidator validator = new ReviewResultValidator();
 
-    public ArchitectureAgent(ChatClient chatClient) {
+    public ArchitectureAgent(ChatClient chatClient, PromptContext promptContext) {
         this.chatClient = chatClient;
+        this.promptContext = promptContext;
     }
 
     @Override
@@ -126,8 +129,8 @@ public class ArchitectureAgent implements ReviewAgent {
     private String buildUserPrompt(ReviewInput input) {
         CodeContext context = input.context();
         StringBuilder sb = new StringBuilder();
-        sb.append("Review the following pull request for architecture issues.\n");
-        sb.append("PR ID: ").append(context.prId()).append("\n\n");
+        sb.append("Review the following merge request for architecture issues.\n");
+        sb.append("Merge request: ").append(context.prId()).append("\n\n");
 
         if (context.changedFiles() != null && !context.changedFiles().isEmpty()) {
             sb.append("## Changed Files\n");
@@ -154,14 +157,12 @@ public class ArchitectureAgent implements ReviewAgent {
             }
         }
 
+        sb.append(promptContext.surroundingCode(context));
+        sb.append(promptContext.relatedFiles(context));
+
         if (context.dependencyGraph() != null) {
             sb.append("## Dependency Graph\n");
             sb.append(context.dependencyGraph()).append("\n\n");
-        }
-
-        if (context.relatedFiles() != null && !context.relatedFiles().isEmpty()) {
-            sb.append("## Related History\n");
-            sb.append(context.relatedFiles()).append("\n\n");
         }
 
         appendStaticAnalysisSummary(sb, input);
