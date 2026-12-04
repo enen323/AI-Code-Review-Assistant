@@ -1,136 +1,146 @@
 # AI Code Review Assistant
 
-[![CI Build](https://github.com/your-org/ai-code-review-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/your-org/ai-code-review-assistant/actions/workflows/ci.yml)
+A multi-agent AI code review service for **GitLab merge requests**: a webhook
+triggers context construction, sandboxed static analysis, four parallel AI review
+agents, aggregation, and idempotent publishing of one summary comment plus line
+comments back onto the merge request.
 
-A multi-agent AI code review system that automatically analyzes pull requests for security vulnerabilities, logic errors, code style violations, and architectural issues. Built with Spring Boot 3.4, Java 21, and PostgreSQL 16 with PGVector.
+Built with Java 21, Spring Boot 3.4, Spring AI, PostgreSQL 16 + pgvector, and
+Docker for the static-analysis sandbox.
 
-## Features
+## P0 scope
 
-- **4 Review Agents**: Security, Logic, CodeStyle, and Architecture analysis
-- **Static Analysis Tools**: Integrates SpotBugs, Checkstyle, and ArchUnit
-- **Memory & Learning**: PGVector-based feedback loop that learns from false positives
-- **Markdown Reports**: Structured reports posted as GitHub PR comments
-- **CI/CD Ready**: GitHub Actions workflow with quality gate enforcement
+P0 is the GitLab-only core chain (spec F-01 … F-10):
+
+- **Trigger** — `POST /webhook/gitlab/mr` with a shared `X-Gitlab-Token` secret,
+  mapped to review tasks for MR `open` / `update` / `reopen`.
+- **Context (F-04)** — real diff, surrounding source, related files, Java AST and a
+  dependency graph, from the GitLab API and a disposable source workspace.
+- **Static analysis (F-07)** — SpotBugs and Checkstyle executed inside a throwaway
+  Docker container (read-only root, no network, no secrets), results normalized and
+  injected into the matching agent prompt.
+- **Agents (F-05/F-06)** — Security, Logic, CodeStyle, and Architecture agents in
+  parallel, every finding validated against the changed files and line ranges.
+- **Aggregation + report (F-08/F-10)** — deduplicated, severity-sorted Markdown.
+- **Publishing (F-09)** — one summary comment per MR (updated in place) and line
+  comments that are published at most once per finding and source SHA.
+
+**GitHub is not part of the P0 runtime.** The GitHub webhook endpoints and the
+GitHub SDK were removed; `/webhook/pr` and `/webhook/push` are no longer mapped,
+and `pom.xml` has no `github-api` dependency.
+
+P1/P2 features in the original plan (feedback learning, incremental review, web
+console, CI quality gate integration) are **not** delivered by P0.
+
+See `docs/p0-acceptance.md` for the acceptance checklist, what is proven by which
+test, and which two items still need a live environment.
 
 ## Prerequisites
 
 - **JDK 21** (Temurin recommended)
-- **Docker** (Docker Compose v2)
-- **Maven** 3.9+ (or use the Maven Wrapper)
-- An AI provider API key (OpenAI / compatible)
+- **Maven 3.9+**
+- **Docker** — required for F-07. The sandbox image must be built locally
+  (it is never pulled during analysis):
+  ```bash
+  docker build -t ai-code-review/sandbox:maven-jdk21 sandbox/
+  ```
+  Without Docker, or without that image, static analysis reports
+  `SANDBOX_UNAVAILABLE` and never falls back to running tools on the host.
+- **PostgreSQL 16 + pgvector** (`pgvector/pgvector:pg17` works)
+- A GitLab project, an API token with `api` scope, and a webhook secret
+- An AI provider API key (OpenAI-compatible endpoint)
 
-## Quick Start
+## Configuration
 
-### 1. Clone and configure
+All secrets and endpoints come from environment variables; nothing private is
+committed. `application-local.example.yml` is a copy-paste starting point.
 
-```bash
-git clone <repository-url>
-cd AI Code Review Assistant
-```
+| Variable | Required | Description |
+|---|---|---|
+| `AI_API_KEY` | Yes | AI provider API key |
+| `AI_BASE_URL` | No | AI provider base URL override |
+| `SPRING_DATASOURCE_URL` | No | JDBC URL (default `jdbc:postgresql://localhost:5432/ai_code_review`) |
+| `DB_USERNAME` | Yes | PostgreSQL username |
+| `DB_PASSWORD` | Yes | PostgreSQL password |
+| `GITLAB_BASE_URL` | Yes | GitLab instance base URL |
+| `GITLAB_TOKEN` | Yes | GitLab API token used for diffs, archives, and comments |
+| `GITLAB_WEBHOOK_SECRET` | Yes | Shared token validated against `X-Gitlab-Token`; an empty secret rejects every webhook |
 
-Create a `.env` file (or export environment variables):
+Optional review limits (`review.tool.*`, `review.agent.*`, `review.max-*`) are
+documented in `application.yml`.
 
-```bash
-AI_API_KEY=sk-your-api-key-here
-GITHUB_API_TOKEN=ghp_your-github-token       # optional
-GITHUB_WEBHOOK_SECRET=your-webhook-secret     # optional
-```
-
-### 2. Start with Docker Compose
-
-```bash
-docker compose up -d
-```
-
-This starts:
-- PostgreSQL 16 with PGVector on port 5432
-- The AI Code Review application on port 8080
-
-### 3. Build and run without Docker
+## Run
 
 ```bash
 mvn clean package -DskipTests
 java -jar target/ai-code-review-assistant-0.0.1-SNAPSHOT.jar
 ```
 
-## How to Run Tests
+Register the webhook in GitLab (Settings → Webhooks) as:
+
+- URL: `https://<your-host>/webhook/gitlab/mr`
+- Secret token: the value of `GITLAB_WEBHOOK_SECRET`
+- Trigger: Merge request events
+
+## Tests
 
 ```bash
-# Run all tests
-mvn clean test
-
-# Run tests with CI profile (requires PostgreSQL on localhost:5432)
-mvn clean verify -Dspring.profiles.active=ci
-
-# Skip tests during build
-mvn clean package -DskipTests
+mvn -o test      # unit + Spring context tests (no database, no Docker, no network)
+mvn -o verify    # also runs the *IT integration tests through Failsafe
 ```
 
-The test suite includes:
-- Unit tests for all 4 review agents
-- Tools tests (SpotBugs, Checkstyle, ArchUnit)
-- Aggregation and report generation tests
-- Memory and feedback loop tests
-- Webhook controller and signature validation tests
+What to expect:
 
-## CI/CD Pipeline
+- `mvn test` runs green with no PostgreSQL instance: the context tests exclude the
+  datasource/JPA/Flyway auto-configurations and mock the JDBC-backed ports.
+  `AiCodeReviewAssistantApplicationTests` is a real, non-disabled `@SpringBootTest`.
+- `mvn verify` additionally runs `StaticAnalysisSandboxIT` (real SpotBugs/Checkstyle
+  in Docker) and `GitLabLiveIT` (gated behind `GITLAB_LIVE_TEST=true`).
+  **On a machine without Docker or without the sandbox image, `StaticAnalysisSandboxIT`
+  skips** — that is a local-only gap. Acceptance requires the real run, so CI builds
+  the image first and fails the job when `target/static-analysis-sandbox.ok` is
+  missing (`docs/p0-acceptance.md`).
 
-The project includes a GitHub Actions workflow (`.github/workflows/ci.yml`) that:
+## CI
 
-1. **Checkout** the repository
-2. **Set up JDK 21** (Temurin) with Maven caching
-3. **Start PostgreSQL** with PGVector as a service container
-4. **Build** with `mvn clean verify` using the `ci` profile
-5. **Quality Gate** — parses the review report and enforces:
-   - **FAIL** if any CRITICAL findings exist
-   - **WARN** if MAJOR findings exceed the configurable threshold (default: 10)
-   - **PASS** otherwise
-6. **Upload** build artifacts (reports, logs)
+`.github/workflows/ci.yml`:
 
-### Quality Gate Script
+1. `docker info` — mandatory preflight; the sandbox must be usable.
+2. `docker build -t ai-code-review/sandbox:maven-jdk21 sandbox/`.
+3. `mvn -B clean verify` with the `ci` profile and a PostgreSQL service container.
+4. Require `target/static-analysis-sandbox.ok` — a skipped sandbox IT is **not**
+   F-07 acceptance, so the job fails without it.
+5. Upload build artifacts and run the quality gate (`ci/quality-gate.sh`) when a
+   review report is present.
 
-The quality gate can also be run locally:
-
-```bash
-./ci/quality-gate.sh target/site/review-report.md 10
-```
-
-## Project Structure
+## Project structure
 
 ```
-├── .github/workflows/    # CI/CD workflows
-├── ci/                   # CI scripts (quality gate)
-├── src/
-│   ├── main/java/com/ai/code/review/
-│   │   ├── agent/           # Review agents (security, logic, codestyle, architecture)
-│   │   ├── aggregation/     # Result aggregation
-│   │   ├── config/          # Application configuration
-│   │   ├── context/         # PR context and diff parsing
-│   │   ├── memory/          # Feedback loop and PGVector storage
-│   │   ├── model/           # Domain models
-│   │   ├── orchestration/   # Orchestrator and event listeners
-│   │   ├── report/          # Report generation and PR publishing
-│   │   ├── tool/            # Static analysis tools (SpotBugs, Checkstyle, ArchUnit)
-│   │   └── trigger/         # Webhook receiver
-│   ├── main/resources/      # Application properties, Flyway migrations
-│   └── test/                # Test suite
-├── docker-compose.yml       # Docker Compose with PostgreSQL + app
-└── pom.xml                  # Maven build
+├── .github/workflows/    # CI pipeline
+├── ci/                   # quality-gate script
+├── docs/                 # plan, architecture spec, P0 acceptance record
+├── sandbox/              # static-analysis sandbox image (JDK 21 + pinned tools)
+├── src/main/java/com/ai/code/review/
+│   ├── contract/         # provider-neutral ports and records (no project dependencies)
+│   ├── application/      # ReviewApplicationService pipeline + event adapter
+│   ├── trigger/          # GitLab merge-request webhook controller
+│   ├── scm/gitlab/       # GitLab API client and JDBC adapters
+│   ├── context/          # F-04 workspace, diff, AST, related files
+│   ├── tool/             # F-07 Docker sandbox, Maven runner, XML parsers
+│   ├── agent/            # Security, Logic, CodeStyle, Architecture agents
+│   ├── orchestration/    # parallel agent dispatch
+│   ├── aggregation/      # dedup + severity ordering
+│   ├── report/           # Markdown report + MR comment publisher
+│   ├── memory/           # feedback stats and false-positive filtering
+│   └── bootstrap/        # composition root: configuration, Spring Boot entry point
+└── pom.xml
 ```
 
-## Configuration
-
-| Variable                 | Required | Description                                        |
-|--------------------------|----------|----------------------------------------------------|
-| `AI_API_KEY`             | Yes      | AI provider API key                                |
-| `AI_BASE_URL`            | No       | AI provider base URL override                      |
-| `SPRING_DATASOURCE_URL`  | No       | JDBC URL (default: `jdbc:postgresql://localhost:5432/ai_code_review`) |
-| `DB_USERNAME`            | No       | PostgreSQL username                                |
-| `DB_PASSWORD`            | No       | PostgreSQL password                                |
-| `GITLAB_BASE_URL`        | Yes      | GitLab instance base URL                           |
-| `GITLAB_TOKEN`           | Yes      | GitLab API token for merge-request comments        |
-| `GITLAB_WEBHOOK_SECRET`  | Yes      | Shared token for GitLab webhook verification       |
+Module dependencies are enforced by ArchUnit
+(`src/test/java/com/ai/code/review/architecture/ArchitectureTest.java`): the
+import graph is one-way, `contract` depends on nothing in the project, and
+`tool`/`context`/`agent` never reach the composition root.
 
 ## License
 
-This project is licensed under the MIT License.
+MIT

@@ -85,6 +85,18 @@ class StaticAnalysisSandboxIT {
         assertFalse(dockerCommand.toString().contains("docker.sock"), dockerCommand.toString());
         assertFalse(dockerCommand.contains("--user") && dockerCommand.contains("0:0"), dockerCommand.toString());
         assertTrue(result.duration().isPositive());
+
+        writeSuccessMarker(dockerCommand);
+    }
+
+    /**
+     * CI fails the job when this marker is missing: a skipped sandbox IT is never
+     * accepted as proof that the real SpotBugs/Checkstyle run happened.
+     */
+    private static void writeSuccessMarker(List<String> dockerCommand) throws IOException {
+        Path marker = Path.of("target", "static-analysis-sandbox.ok");
+        Files.createDirectories(marker.getParent());
+        Files.writeString(marker, String.join(" ", dockerCommand) + "\n");
     }
 
     private void copyFixture() throws IOException, URISyntaxException {

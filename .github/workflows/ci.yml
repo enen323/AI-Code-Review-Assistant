@@ -28,12 +28,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify the Docker daemon is usable
+        run: docker info
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           java-version: '21'
           distribution: 'temurin'
           cache: maven
+
+      # F-07 acceptance requires the real SpotBugs/Checkstyle container run, so the
+      # sandbox image must exist before the integration tests execute.
+      - name: Build the static-analysis sandbox image
+        run: docker build -t ai-code-review/sandbox:maven-jdk21 sandbox/
 
       - name: Build with Maven
         run: mvn -B clean verify
@@ -44,11 +52,20 @@ jobs:
           SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/ai_code_review
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
-          # GitLab settings are not used by the test build; empty placeholders
-          # keep the configuration portable without committing credentials.
+          # GitLab settings are empty by default so the context starts without them;
+          # GitLabLiveIT stays gated behind GITLAB_LIVE_TEST=true.
           GITLAB_BASE_URL: ''
           GITLAB_TOKEN: ''
           GITLAB_WEBHOOK_SECRET: ''
+
+      - name: Require the real static-analysis sandbox run
+        run: |
+          if [ ! -f target/static-analysis-sandbox.ok ]; then
+            echo "::error::StaticAnalysisSandboxIT did not run. A skipped sandbox test is not F-07 acceptance: no real SpotBugs/Checkstyle output was verified in this job. Check the Docker daemon and sandbox image build steps."
+            exit 1
+          fi
+          echo "Real static-analysis sandbox run recorded:"
+          cat target/static-analysis-sandbox.ok
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
