@@ -1,4 +1,4 @@
-package com.ai.code.review.trigger;
+package com.ai.code.review.bootstrap;
 
 import com.ai.code.review.contract.CommentPublisher;
 import com.ai.code.review.contract.ReviewEventStore;
@@ -23,6 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Asserts the GitHub webhook routes are gone from the P0 runtime path and that
  * {@code ScmCommentPublisher} is the only {@link CommentPublisher} bean.
+ *
+ * <p>Lives in {@code bootstrap} because it boots the whole application and asserts the wiring;
+ * the trigger module may only depend on {@code contract}.
  */
 @SpringBootTest(properties = {
     "spring.autoconfigure.exclude="
