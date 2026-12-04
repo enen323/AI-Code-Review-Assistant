@@ -21,9 +21,14 @@ public record ReviewProperties(
         Integer maxGraphNodes,
         Integer maxGraphEdges,
         Integer maxConcurrency,
-        Duration maxInProgress,
+        Claim claim,
         Tool tool
 ) {
+
+    /** Claim settings bound from {@code review.claim.*}. */
+    public record Claim(
+            Duration maxInProgress
+    ) {}
 
     /** Sandbox settings bound from {@code review.tool.*}; unset values fall back to {@link ToolLimits}. */
     public record Tool(

@@ -119,6 +119,27 @@ class CodeStyleAgentTest {
     }
 
     @Test
+    void testUserPromptContainsSurroundingCodeAndRelatedFiles() {
+        when(callSpec.content()).thenReturn(emptyReviewJson());
+        CodeContext sample = createSampleContext("pr-9");
+        CodeContext context = new CodeContext(
+                "pr-9", sample.changedFiles(), sample.diffBlocks(),
+                List.of(new ContextWindow(FILE_PATH, 11, 12,
+                        List.of("    public void process() {", "        int x = 1;"), false)),
+                List.of(new RelatedFile("src/main/java/com/example/Helper.java",
+                        DependencyEdgeType.IMPORT, "class Helper { }", false)),
+                null, null, false, List.of());
+
+        new CodeStyleAgent(chatClient, selector, PROMPT_CONTEXT).review(input(context, emptyReport()));
+
+        verify(userSpec).text(argThat((String prompt) ->
+                prompt.contains("## Surrounding Code")
+                        && prompt.contains("11:     public void process() {")
+                        && prompt.contains("## Related files")
+                        && prompt.contains("class Helper { }")));
+    }
+
+    @Test
     void testCheckstyleFindingsOnChangedFilesAreInjectedIntoPrompt() {
         when(callSpec.content()).thenReturn(emptyReviewJson());
         StaticAnalysisReport report = new StaticAnalysisReport(

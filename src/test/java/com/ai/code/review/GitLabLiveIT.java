@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>On success the evidence record is written to
  * {@code target/gitlab-live-evidence.txt}; only that build output is written, so an
- * operator pastes the record into {@code docs/p0-acceptance.md}. When this test skips,
+ * operator pastes the record into {@code P0-ACCEPTANCE.md}. When this test skips,
  * nothing is written.</p>
  */
 class GitLabLiveIT {

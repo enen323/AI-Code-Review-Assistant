@@ -117,6 +117,27 @@ class LogicAgentTest {
     }
 
     @Test
+    void testUserPromptContainsSurroundingCodeAndRelatedFiles() {
+        when(callSpec.content()).thenReturn(emptyReviewJson());
+        CodeContext sample = createSampleContext("pr-9");
+        CodeContext context = new CodeContext(
+                "pr-9", sample.changedFiles(), sample.diffBlocks(),
+                List.of(new ContextWindow(FILE_PATH, 24, 25,
+                        List.of("    void run(String id) {", "        return;"), false)),
+                List.of(new RelatedFile("src/main/java/com/example/Order.java",
+                        DependencyEdgeType.IMPORT, "class Order { }", false)),
+                null, null, false, List.of());
+
+        new LogicAgent(chatClient, PROMPT_CONTEXT).review(input(context));
+
+        verify(userSpec).text(argThat((String prompt) ->
+                prompt.contains("## Surrounding Code")
+                        && prompt.contains("24:     void run(String id) {")
+                        && prompt.contains("## Related files")
+                        && prompt.contains("class Order { }")));
+    }
+
+    @Test
     void testHallucinatedPathIsDropped() {
         when(callSpec.content()).thenReturn("""
                 {

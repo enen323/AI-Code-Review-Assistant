@@ -101,6 +101,12 @@ The effective archive limit is the **smaller** of `review.max-archive-bytes` and
 the client's built-in 64 MiB cap, because `GitLabScmClient` still enforces its own
 byte budget while streaming.
 
+The SCM client also hard-caps a raw file read at **2 MiB** (`getFileContent`), so
+raising `review.max-file-bytes` above 2 MiB has no effect on files fetched that
+way. A file that exceeds the hard cap is not read at all: the failure is logged as
+a warning and that file's content is dropped, so findings that need it are
+rejected rather than the whole review failing.
+
 ## Run
 
 ```bash
