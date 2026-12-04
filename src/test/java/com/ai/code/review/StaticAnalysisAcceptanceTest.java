@@ -65,15 +65,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * F-07 acceptance without Docker: real SpotBugs and Checkstyle report bytes are
- * parsed by the production parsers into normalized {@link ToolFinding}s, injected
- * into the matching agent prompt, and published as summary markdown plus line
- * comments.
+ * F-07 acceptance without Docker: fixtures in the real SpotBugs and Checkstyle XML
+ * output shape are parsed by the production parsers into normalized
+ * {@link ToolFinding}s, injected into the matching agent prompt, and published as
+ * summary markdown plus line comments.
  *
  * <p>The container is faked (this environment has no sandbox image), so only the
  * {@code docker run} step is simulated; everything after the tool's XML output is
- * the real code path. The real container run stays in {@code StaticAnalysisSandboxIT},
- * which CI requires.</p>
+ * the real code path. Real report bytes only come from the container run in
+ * {@code StaticAnalysisSandboxIT}, which CI requires.</p>
  *
  * <p>Lives in the root package because it spans tool, agent, orchestration, and
  * application; the module dependency table forbids that from inside {@code tool}.</p>

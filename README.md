@@ -66,8 +66,10 @@ committed. `application-local.example.yml` is a copy-paste starting point.
 | `GITLAB_TOKEN` | Yes | GitLab API token used for diffs, archives, and comments |
 | `GITLAB_WEBHOOK_SECRET` | Yes | Shared token validated against `X-Gitlab-Token`; an empty secret rejects every webhook |
 
-Optional review limits (`review.tool.*`, `review.agent.*`, `review.max-*`) are
-documented in `application.yml`.
+Resource limits are code defaults, overridable through `review.*` keys: context and
+sandbox limits are in `bootstrap/config/ReviewProperties` (with fallbacks in
+`tool/ToolLimits`), and `review.agent.max-static-findings` is in
+`agent/StaticFindingSelector`. They are not duplicated in `application.yml`.
 
 ## Run
 
@@ -100,6 +102,15 @@ What to expect:
   skips** — that is a local-only gap. Acceptance requires the real run, so CI builds
   the image first and fails the job when `target/static-analysis-sandbox.ok` is
   missing (`docs/p0-acceptance.md`).
+
+### Live GitLab acceptance run
+
+`GitLabLiveIT` posts a real merge-request webhook to a running instance and waits for
+the summary comment and a line comment. The target merge request **must contain at
+least one real defect the agents report** — with no finding, no line comment is ever
+published and the test legitimately times out. Required variables and the exact
+command are in `docs/p0-acceptance.md`; on success the evidence goes to
+`target/gitlab-live-evidence.txt`.
 
 ## CI
 

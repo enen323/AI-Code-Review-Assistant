@@ -15,9 +15,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -41,16 +41,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code GITLAB_LIVE_APP_URL} (default {@code http://localhost:8080}).</p>
  *
  * <p>On success the evidence record is written to
- * {@code target/gitlab-live-evidence.txt} and appended to
- * {@code docs/p0-acceptance.md} when that file is writable. When this test skips,
+ * {@code target/gitlab-live-evidence.txt}; only that build output is written, so an
+ * operator pastes the record into {@code docs/p0-acceptance.md}. When this test skips,
  * nothing is written.</p>
  */
 class GitLabLiveIT {
 
     private static final String MARKER_PREFIX = "ai-code-review:";
     private static final Duration POLL_INTERVAL = Duration.ofSeconds(10);
-    private static final Duration REVIEW_TIMEOUT =
-            Duration.ofSeconds(Long.parseLong(System.getenv().getOrDefault("GITLAB_LIVE_TIMEOUT_SECONDS", "900")));
+    private static final Duration DEFAULT_REVIEW_TIMEOUT = Duration.ofSeconds(900);
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -68,6 +67,7 @@ class GitLabLiveIT {
         String project = requireEnv("GITLAB_LIVE_PROJECT");
         int mergeRequestIid = Integer.parseInt(requireEnv("GITLAB_LIVE_MERGE_REQUEST_IID"));
         String appUrl = System.getenv().getOrDefault("GITLAB_LIVE_APP_URL", "http://localhost:8080");
+        Duration reviewTimeout = reviewTimeout();
 
         JsonNode mergeRequest = getJson(baseUrl, token,
                 "/api/v4/projects/" + encode(project) + "/merge_requests/" + mergeRequestIid);
@@ -78,18 +78,31 @@ class GitLabLiveIT {
         // Comments may already exist for this SHA, because publishing is idempotent per SHA.
         Set<Long> notesBefore = noteIds(notes(baseUrl, token, project, mergeRequestIid));
 
+        Instant started = Instant.now();
         postWebhook(appUrl, webhookSecret,
                 webhookPayload(mergeRequest, projectPath, mergeRequestIid, sourceSha));
 
-        JsonNode summaryNote = awaitNote(baseUrl, token, project, mergeRequestIid,
+        JsonNode summaryNote = awaitNote(baseUrl, token, project, mergeRequestIid, reviewTimeout,
                 note -> note.path("body").asText("")
                         .contains("<!-- " + MARKER_PREFIX + prId + ":summary -->"));
-        JsonNode lineNote = awaitNote(baseUrl, token, project, mergeRequestIid,
+        JsonNode lineNote = awaitNote(baseUrl, token, project, mergeRequestIid, reviewTimeout,
                 note -> note.path("body").asText("")
                         .contains("<!-- " + MARKER_PREFIX + prId + ":" + sourceSha + ":"));
 
         String summaryUrl = commentUrl(baseUrl, projectPath, mergeRequestIid, summaryNote);
         String lineUrl = commentUrl(baseUrl, projectPath, mergeRequestIid, lineNote);
+        boolean summaryPreexisting = notesBefore.contains(summaryNote.path("id").asLong());
+        boolean linePreexisting = notesBefore.contains(lineNote.path("id").asLong());
+        Instant summaryUpdatedAt = noteTimestamp(summaryNote);
+
+        assertFalse(summaryPreexisting && linePreexisting,
+                "both matched comments already existed before this run started: " + summaryUrl
+                        + " and " + lineUrl + " prove nothing about this run; use a merge request with"
+                        + " no prior AI review, or inspect the application logs for the webhook");
+        assertFalse(summaryUpdatedAt.isBefore(started),
+                "the summary comment " + summaryUrl + " was last updated at " + summaryUpdatedAt
+                        + ", before this run started at " + started
+                        + ": this run updated and published nothing");
 
         List<String> evidence = new ArrayList<>(List.of(
                 "project=" + projectPath,
@@ -97,8 +110,9 @@ class GitLabLiveIT {
                 "source_sha=" + sourceSha,
                 "summary_comment=" + summaryUrl,
                 "line_comment=" + lineUrl,
-                "summary_comment_preexisting=" + notesBefore.contains(summaryNote.path("id").asLong()),
-                "line_comment_preexisting=" + notesBefore.contains(lineNote.path("id").asLong()),
+                "summary_comment_updated_at=" + summaryUpdatedAt,
+                "summary_comment_preexisting=" + summaryPreexisting,
+                "line_comment_preexisting=" + linePreexisting,
                 "verified_at=" + Instant.now()));
         writeEvidence(evidence);
     }
@@ -141,8 +155,8 @@ class GitLabLiveIT {
     }
 
     private JsonNode awaitNote(String baseUrl, String token, String project, int mergeRequestIid,
-                               Predicate<JsonNode> matcher) throws Exception {
-        long deadline = System.nanoTime() + REVIEW_TIMEOUT.toNanos();
+                               Duration reviewTimeout, Predicate<JsonNode> matcher) throws Exception {
+        long deadline = System.nanoTime() + reviewTimeout.toNanos();
         List<JsonNode> observed = List.of();
         do {
             observed = notes(baseUrl, token, project, mergeRequestIid);
@@ -154,7 +168,7 @@ class GitLabLiveIT {
             }
             Thread.sleep(POLL_INTERVAL.toMillis());
         } while (System.nanoTime() < deadline);
-        throw new AssertionError("no matching GitLab comment within " + REVIEW_TIMEOUT
+        throw new AssertionError("no matching GitLab comment within " + reviewTimeout
                 + " after the webhook; " + observed.size() + " note(s) seen");
     }
 
@@ -206,21 +220,28 @@ class GitLabLiveIT {
         Path record = Path.of("target", "gitlab-live-evidence.txt");
         Files.createDirectories(record.getParent());
         Files.writeString(record, String.join("\n", evidence) + "\n");
-        appendToAcceptanceDoc(evidence);
     }
 
-    /** Evidence also lands in the acceptance doc when it is writable; the target/ record is authoritative. */
-    private void appendToAcceptanceDoc(List<String> evidence) {
-        Path doc = Path.of("docs", "p0-acceptance.md");
-        if (!Files.isRegularFile(doc) || !Files.isWritable(doc)) {
-            return;
+    /** The summary is updated in place on every run, so its timestamp proves this run published. */
+    private static Instant noteTimestamp(JsonNode note) {
+        for (String field : List.of("updated_at", "created_at")) {
+            String value = note.path(field).asText("");
+            if (!value.isBlank()) {
+                return OffsetDateTime.parse(value).toInstant();
+            }
+        }
+        throw new AssertionError("matched GitLab note has no updated_at/created_at: " + note);
+    }
+
+    private static Duration reviewTimeout() {
+        String value = System.getenv("GITLAB_LIVE_TIMEOUT_SECONDS");
+        if (value == null || value.isBlank()) {
+            return DEFAULT_REVIEW_TIMEOUT;
         }
         try {
-            Files.writeString(doc,
-                    "\n## Live GitLab evidence\n\n```\n" + String.join("\n", evidence) + "\n```\n",
-                    StandardOpenOption.APPEND);
-        } catch (IOException e) {
-            System.err.println("could not append live evidence to " + doc + ": " + e.getMessage());
+            return Duration.ofSeconds(Long.parseLong(value.trim()));
+        } catch (NumberFormatException e) {
+            return DEFAULT_REVIEW_TIMEOUT;
         }
     }
 

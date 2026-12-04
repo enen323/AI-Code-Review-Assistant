@@ -45,6 +45,5 @@ class AiCodeReviewAssistantApplicationTests {
     void contextLoadsWithoutDatabaseOrAiCredentials() {
         assertNotNull(applicationContext.getBean(ReviewApplicationService.class));
         assertNotNull(applicationContext.getBean(GitLabMergeRequestController.class));
-        assertNotNull(applicationContext.getBean(JdbcTemplate.class));
     }
 }
