@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -38,6 +39,7 @@ class ReviewEventStateRepositoryTest {
     JdbcTemplate jdbcTemplate;
 
     private static final String V3_SQL = loadSchema();
+    private static final Duration MAX_IN_PROGRESS = Duration.ofMinutes(30);
 
     @BeforeEach
     void resetSchema() {
@@ -86,6 +88,33 @@ class ReviewEventStateRepositoryTest {
     }
 
     @Test
+    void freshInProgressClaimIsRejected() {
+        assertTrue(repository.claim("repo", 42, "sha-a", () -> "sha-a"));
+        // Well below the configured maximum: a running review must not be duplicated.
+        ageClaim(42, 1);
+        assertFalse(repository.claim("repo", 42, "sha-a", () -> "sha-a"));
+        assertState("repo", 42, "sha-a", ReviewEventState.IN_PROGRESS);
+    }
+
+    @Test
+    void abandonedInProgressClaimMayBeRetried() {
+        assertTrue(repository.claim("repo", 42, "sha-a", () -> "sha-a"));
+        // Crashed or killed worker: the claim is older than the maximum in-progress age.
+        ageClaim(42, (int) MAX_IN_PROGRESS.toMinutes() + 1);
+        assertTrue(repository.claim("repo", 42, "sha-a", () -> "sha-a"));
+        assertState("repo", 42, "sha-a", ReviewEventState.IN_PROGRESS);
+    }
+
+    @Test
+    void succeededSameShaIsNeverReclaimedEvenWhenOld() {
+        assertTrue(repository.claim("repo", 42, "sha-a", () -> "sha-a"));
+        repository.markSucceeded("repo", 42, "sha-a", 7L, "ok");
+        ageClaim(42, 24 * 60);
+        assertFalse(repository.claim("repo", 42, "sha-a", () -> "sha-a"));
+        assertState("repo", 42, "sha-a", ReviewEventState.SUCCEEDED);
+    }
+
+    @Test
     void interleavingBClaimPreventsAFromPublishing() {
         // A claims SHA-A while the MR head is still SHA-A.
         assertTrue(repository.claim("repo", 42, "sha-a", () -> "sha-a"));
@@ -111,13 +140,18 @@ class ReviewEventStateRepositoryTest {
         assertState("repo", 42, "sha-a", ReviewEventState.STALE);
     }
 
-    private void assertState(String repositoryId, int mergeRequestId, String sourceSha, ReviewEventState status) {
-        MapRow row = jdbcTemplate.queryForObject(
+    private void assertState(String repositoryId, int mergeRequestId, String sourceSha, ReviewEventState status) {        MapRow row = jdbcTemplate.queryForObject(
                 "SELECT source_sha, status FROM review_event_state WHERE repository_id = ? AND merge_request_id = ?",
                 (rs, i) -> new MapRow(rs.getString(1), rs.getString(2)),
                 repositoryId, mergeRequestId);
         assertEquals(sourceSha, row.sourceSha());
         assertEquals(status.name(), row.status());
+    }
+
+    private void ageClaim(int mergeRequestId, int minutes) {
+        jdbcTemplate.update(
+                "UPDATE review_event_state SET updated_at = DATEADD('MINUTE', ?, NOW()) WHERE merge_request_id = ?",
+                -minutes, mergeRequestId);
     }
 
     private Long summaryCommentId(String repositoryId, int mergeRequestId) {
@@ -166,7 +200,7 @@ class ReviewEventStateRepositoryTest {
 
         @Bean
         ReviewEventStateRepository reviewEventStateRepository(JdbcTemplate jdbcTemplate) {
-            return new ReviewEventStateRepository(jdbcTemplate);
+            return new ReviewEventStateRepository(jdbcTemplate, MAX_IN_PROGRESS);
         }
     }
 }

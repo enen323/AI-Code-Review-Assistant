@@ -9,6 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Savepoint;
+import java.sql.Timestamp;
+import java.time.Duration;
 import java.util.function.Supplier;
 
 /**
@@ -17,10 +19,15 @@ import java.util.function.Supplier;
  */
 public class ReviewEventStateRepository implements ReviewEventStore {
 
-    private final JdbcTemplate jdbcTemplate;
+    /** An {@code IN_PROGRESS} claim older than this is treated as abandoned and may be retried. */
+    public static final Duration DEFAULT_MAX_IN_PROGRESS = Duration.ofMinutes(30);
 
-    public ReviewEventStateRepository(JdbcTemplate jdbcTemplate) {
+    private final JdbcTemplate jdbcTemplate;
+    private final Duration maxInProgress;
+
+    public ReviewEventStateRepository(JdbcTemplate jdbcTemplate, Duration maxInProgress) {
         this.jdbcTemplate = jdbcTemplate;
+        this.maxInProgress = maxInProgress;
     }
 
     @Override
@@ -36,9 +43,15 @@ public class ReviewEventStateRepository implements ReviewEventStore {
             return false;
         }
 
+        boolean inProgress = ReviewEventState.IN_PROGRESS.name().equals(row.status());
+        // A crashed, deployed-over or force-killed worker leaves the row IN_PROGRESS forever;
+        // without an age bound the merge request would never be reviewed again.
+        boolean abandoned = inProgress && row.updatedAt() != null && row.now() != null
+                && Duration.between(row.updatedAt().toInstant(), row.now().toInstant())
+                        .compareTo(maxInProgress) > 0;
         boolean sameAcceptedSha = row.sourceSha() != null && row.sourceSha().equals(sourceSha)
-                && (ReviewEventState.IN_PROGRESS.name().equals(row.status())
-                    || ReviewEventState.SUCCEEDED.name().equals(row.status()));
+                && (ReviewEventState.SUCCEEDED.name().equals(row.status())
+                    || (inProgress && !abandoned));
         if (sameAcceptedSha) {
             return false;
         }
@@ -105,12 +118,14 @@ public class ReviewEventStateRepository implements ReviewEventStore {
     }
 
     private RowState lockRow(String repositoryId, int mergeRequestId) {
+        // NOW() comes from the database so the claim age never depends on this JVM's clock.
         return jdbcTemplate.queryForObject(
-                "SELECT source_sha, status FROM review_event_state "
+                "SELECT source_sha, status, updated_at, NOW() FROM review_event_state "
                         + "WHERE repository_id = ? AND merge_request_id = ? FOR UPDATE",
-                (rs, i) -> new RowState(rs.getString(1), rs.getString(2)),
+                (rs, i) -> new RowState(rs.getString(1), rs.getString(2),
+                        rs.getTimestamp(3), rs.getTimestamp(4)),
                 repositoryId, mergeRequestId);
     }
 
-    private record RowState(String sourceSha, String status) {}
+    private record RowState(String sourceSha, String status, Timestamp updatedAt, Timestamp now) {}
 }

@@ -22,6 +22,7 @@ public record ReviewProperties(
         Integer maxGraphEdges,
         Duration toolTimeout,
         Integer maxConcurrency,
+        Duration maxInProgress,
         Tool tool
 ) {
 
